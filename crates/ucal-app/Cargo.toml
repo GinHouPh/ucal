@@ -1,0 +1,15 @@
+[package]
+name = "ucal-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ucal-core = { path = "../ucal-core" }
+eframe = "0.33"
+anyhow = "1"
+rfd = "0.15"
+notify-rust = "4.19"
+keyring = { version = "4.2", default-features = false, features = ["v1"] }
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1.8"
+

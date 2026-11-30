@@ -1,0 +1,3103 @@
+use anyhow::{Context, Result};
+use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    mpsc::{channel, Receiver, TryRecvError},
+    Arc, Mutex,
+};
+use std::thread;
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
+
+mod git_worktree;
+pub use git_worktree::{
+    create_session_worktree, remove_managed_worktree, session_worktree_path,
+    validate_session_worktree, worktree_add_args, SessionWorktree,
+};
+
+pub const SESSION_IDLE_THRESHOLD: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionMetadata {
+    pub project_dir: String,
+    pub command: String,
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub worktree: Option<SessionWorktree>,
+}
+
+impl SessionMetadata {
+    pub fn working_directory(&self) -> PathBuf {
+        match &self.worktree {
+            Some(worktree) => {
+                let path = PathBuf::from(&worktree.path);
+                worktree
+                    .project_subdirectory
+                    .as_deref()
+                    .map_or(path.clone(), |subdirectory| path.join(subdirectory))
+            }
+            None => PathBuf::from(&self.project_dir),
+        }
+    }
+
+    pub fn worktree_root() -> Result<PathBuf> {
+        let persistence_path = Self::persistence_path()?;
+        let app_data_dir = persistence_path
+            .parent()
+            .context("UCAL app data directory has no parent")?;
+        Ok(app_data_dir.join("worktrees"))
+    }
+}
+
+pub fn prepare_session_worktree(
+    metadata: &mut SessionMetadata,
+    enabled: bool,
+    worktree_root: &Path,
+    session_key: &str,
+) -> Result<()> {
+    if let Some(worktree) = &metadata.worktree {
+        if worktree.removed {
+            anyhow::bail!(
+                "saved worktree was explicitly removed; refusing to fall back to the shared project"
+            );
+        }
+        validate_session_worktree(worktree)?;
+    } else if enabled {
+        metadata.worktree = Some(create_session_worktree(
+            &metadata.project_dir,
+            worktree_root,
+            session_key,
+        )?);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileDefinition {
+    pub name: String,
+    pub agent_id: String,
+    pub extra_args: Vec<String>,
+    pub project_path: Option<String>,
+    pub environment_variables: Vec<ProfileEnvironmentVariable>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileEnvironmentVariable {
+    pub name: String,
+    pub secret_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredProfile {
+    pub id: i64,
+    pub definition: ProfileDefinition,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentDefinition {
+    pub name: String,
+    pub executable: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub version_check: Option<Vec<String>>,
+    #[serde(default)]
+    pub waiting_for_input: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct AgentConfigFile {
+    #[serde(default)]
+    agents: HashMap<String, AgentDefinition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRegistry {
+    pub agents: Vec<(String, AgentDefinition)>,
+}
+
+impl AgentRegistry {
+    pub fn config_path() -> Result<PathBuf> {
+        let base = if let Ok(dir) = std::env::var("LOCALAPPDATA") {
+            PathBuf::from(dir)
+        } else if let Ok(dir) = std::env::var("XDG_CONFIG_HOME") {
+            PathBuf::from(dir)
+        } else {
+            let home = std::env::var("HOME").context("HOME is not set")?;
+            PathBuf::from(home).join(".config")
+        };
+        let dir = base.join("ucal");
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir.join("agents.toml"))
+    }
+
+    pub fn load_or_create_default() -> Result<(Self, Option<String>)> {
+        let path = Self::config_path()?;
+        if !path.exists() {
+            std::fs::write(&path, default_agent_config())?;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match Self::parse(&text) {
+                Ok(registry) => Ok((registry, None)),
+                Err(error) => Ok((Self { agents: Vec::new() }, Some(error.to_string()))),
+            },
+            Err(error) => Ok((Self { agents: Vec::new() }, Some(error.to_string()))),
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        let file: AgentConfigFile = toml::from_str(text).context("failed to parse agent TOML")?;
+        if file.agents.is_empty() {
+            anyhow::bail!("agent registry contains no [agents.<id>] entries");
+        }
+
+        let mut agents: Vec<_> = file.agents.into_iter().collect();
+        agents.sort_by(|left, right| left.0.cmp(&right.0));
+        for (id, agent) in &agents {
+            if id.trim().is_empty() {
+                anyhow::bail!("agent id cannot be empty");
+            }
+            if agent.name.trim().is_empty() {
+                anyhow::bail!("agent '{id}' name cannot be empty");
+            }
+            if agent.executable.trim().is_empty() {
+                anyhow::bail!("agent '{id}' executable cannot be empty");
+            }
+            if agent.executable.trim().contains(['\n', '\r']) {
+                anyhow::bail!("agent '{id}' executable contains a line break");
+            }
+            if agent
+                .waiting_for_input
+                .iter()
+                .any(|pattern| pattern.trim().is_empty())
+            {
+                anyhow::bail!("agent '{id}' has an empty waiting_for_input pattern");
+            }
+        }
+        Ok(Self { agents })
+    }
+
+    pub fn prepare_launch(&self, id: &str, project_dir: &str) -> Result<SessionMetadata> {
+        let (_, agent) = self
+            .agents
+            .iter()
+            .find(|(agent_id, _)| agent_id == id)
+            .context("selected agent is not in the registry")?;
+        let project = Path::new(project_dir);
+        if !project.is_dir() {
+            anyhow::bail!("project directory does not exist: {project_dir}");
+        }
+        if !executable_available(&agent.executable) {
+            anyhow::bail!("configured executable '{}' was not found", agent.executable);
+        }
+        Ok(SessionMetadata {
+            project_dir: project_dir.to_string(),
+            command: agent.executable.clone(),
+            args: agent.args.clone(),
+            worktree: None,
+        })
+    }
+
+    pub fn prepare_profile_launch(
+        &self,
+        profile: &ProfileDefinition,
+        fallback_project_dir: &str,
+    ) -> Result<SessionMetadata> {
+        let project_dir = profile
+            .project_path
+            .as_deref()
+            .unwrap_or(fallback_project_dir);
+        let mut metadata = self.prepare_launch(&profile.agent_id, project_dir)?;
+        validate_profile_args(&profile.extra_args)?;
+        metadata.args.extend(profile.extra_args.iter().cloned());
+        Ok(metadata)
+    }
+}
+
+pub fn executable_available(executable: &str) -> bool {
+    let path = Path::new(executable);
+    if path.components().count() > 1 {
+        return path.is_file();
+    }
+
+    let Some(path_value) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let extensions = if cfg!(windows) {
+        std::env::var_os("PATHEXT")
+            .unwrap_or_else(|| OsStr::new(".COM;.EXE;.BAT;.CMD").to_os_string())
+    } else {
+        OsStr::new("").to_os_string()
+    };
+
+    for directory in std::env::split_paths(&path_value) {
+        if cfg!(windows) {
+            let pathext = extensions
+                .to_string_lossy()
+                .split(';')
+                .filter(|value| !value.is_empty())
+                .map(|value| value.to_lowercase())
+                .collect::<Vec<_>>();
+            for extension in pathext {
+                let mut candidate = directory.join(executable);
+                candidate.set_extension(extension.trim_start_matches('.'));
+                if candidate.is_file() {
+                    return true;
+                }
+            }
+            if directory.join(executable).is_file() {
+                return true;
+            }
+        } else if directory.join(executable).is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+fn default_agent_config() -> &'static str {
+    r#"[agents.claude-code]
+name = "Claude Code"
+executable = "claude"
+args = []
+version_check = ["--version"]
+
+[agents.codex]
+name = "Codex CLI"
+executable = "codex"
+args = []
+version_check = ["--version"]
+
+[agents.gemini]
+name = "Gemini CLI"
+executable = "gemini"
+args = []
+version_check = ["--version"]
+
+[agents.aider]
+name = "Aider"
+executable = "aider"
+args = []
+version_check = ["--version"]
+
+[agents.opencode]
+name = "OpenCode"
+executable = "opencode"
+args = []
+version_check = ["--version"]
+"#
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PersistedSessionStatus {
+    Running,
+    Exited,
+    Error,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveLayout {
+    SplitVertical,
+    SplitHorizontal,
+    Grid4,
+    Grid6,
+    Focus,
+}
+
+impl LiveLayout {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::SplitVertical => "split_vertical",
+            Self::SplitHorizontal => "split_horizontal",
+            Self::Grid4 => "grid_4",
+            Self::Grid6 => "grid_6",
+            Self::Focus => "focus",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "split_vertical" => Ok(Self::SplitVertical),
+            "split_horizontal" => Ok(Self::SplitHorizontal),
+            "grid_4" => Ok(Self::Grid4),
+            "grid_6" => Ok(Self::Grid6),
+            "focus" => Ok(Self::Focus),
+            other => anyhow::bail!("unknown persisted Live layout: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemePreference {
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "light" => Ok(Self::Light),
+            "dark" => Ok(Self::Dark),
+            other => anyhow::bail!("unknown persisted theme: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppSettings {
+    pub theme: ThemePreference,
+    pub in_app_notices_enabled: bool,
+    pub desktop_notifications_enabled: bool,
+    pub restore_workspace_on_startup: bool,
+    pub git_worktrees_enabled: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::Dark,
+            in_app_notices_enabled: true,
+            desktop_notifications_enabled: false,
+            restore_workspace_on_startup: true,
+            git_worktrees_enabled: false,
+        }
+    }
+}
+
+fn setting_bool(value: i64, name: &str) -> Result<bool> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => anyhow::bail!("unknown persisted {name} value: {other}"),
+    }
+}
+
+impl PersistedSessionStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Exited => "exited",
+            Self::Error => "error",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value {
+            "running" => Ok(Self::Running),
+            "exited" => Ok(Self::Exited),
+            "error" => Ok(Self::Error),
+            "interrupted" => Ok(Self::Interrupted),
+            other => anyhow::bail!("unknown persisted session status: {other}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSession {
+    pub id: i64,
+    pub metadata: SessionMetadata,
+    pub profile_id: Option<i64>,
+    pub status: PersistedSessionStatus,
+    pub rows: u16,
+    pub cols: u16,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredProject {
+    pub id: i64,
+    pub path: String,
+    pub pinned: bool,
+    pub last_used_unix: i64,
+}
+
+fn validate_profile_args(args: &[String]) -> Result<()> {
+    if args.iter().any(|arg| arg.contains('\0')) {
+        anyhow::bail!("profile arguments cannot contain NUL bytes");
+    }
+    Ok(())
+}
+
+pub fn validate_profile_definition(profile: &ProfileDefinition) -> Result<ProfileDefinition> {
+    let name = profile.name.trim();
+    if name.is_empty() {
+        anyhow::bail!("profile name cannot be empty");
+    }
+    let agent_id = profile.agent_id.trim();
+    if agent_id.is_empty() {
+        anyhow::bail!("profile must reference a configured agent");
+    }
+    validate_profile_args(&profile.extra_args)?;
+    let mut environment_names = std::collections::HashSet::new();
+    let mut secret_ids = std::collections::HashSet::new();
+    for variable in &profile.environment_variables {
+        let mut chars = variable.name.chars();
+        let valid_name = chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        if !valid_name {
+            anyhow::bail!("profile environment variable names must use portable identifier syntax");
+        }
+        if !environment_names.insert(variable.name.to_ascii_uppercase()) {
+            anyhow::bail!(
+                "profile contains duplicate environment variable names (case-insensitive)"
+            );
+        }
+        if variable.secret_id.is_empty()
+            || variable.secret_id.len() > 128
+            || !variable
+                .secret_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            anyhow::bail!("profile contains an invalid OS keychain secret identifier");
+        }
+        if !secret_ids.insert(&variable.secret_id) {
+            anyhow::bail!("profile contains a duplicate OS keychain secret identifier");
+        }
+    }
+    let project_path = profile
+        .project_path
+        .as_deref()
+        .map(validate_project_directory)
+        .transpose()?
+        .map(|path| {
+            path.canonicalize()
+                .unwrap_or(path)
+                .to_string_lossy()
+                .to_string()
+        });
+    Ok(ProfileDefinition {
+        name: name.to_string(),
+        agent_id: agent_id.to_string(),
+        extra_args: profile.extra_args.clone(),
+        project_path,
+        environment_variables: profile.environment_variables.clone(),
+    })
+}
+
+pub fn validate_project_directory(path: &str) -> Result<PathBuf> {
+    if path.trim().is_empty() {
+        anyhow::bail!("project directory cannot be empty");
+    }
+    let path = Path::new(path);
+    if !path.exists() {
+        anyhow::bail!("project directory does not exist: {}", path.display());
+    }
+    if !path.is_dir() {
+        anyhow::bail!("project path is not a directory: {}", path.display());
+    }
+    Ok(path.to_path_buf())
+}
+
+pub struct SqliteStore {
+    connection: Connection,
+}
+
+impl SqliteStore {
+    pub fn open_default() -> Result<Self> {
+        let path = SessionMetadata::database_path()?;
+        Self::open(path)
+    }
+
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
+        let connection = Connection::open(path)?;
+        connection.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE IF NOT EXISTS app_state (
+                 id INTEGER PRIMARY KEY CHECK (id = 1),
+                 selected_session_id INTEGER,
+                 live_layout TEXT NOT NULL DEFAULT 'split_vertical',
+                 theme TEXT NOT NULL DEFAULT 'dark',
+                 in_app_notices_enabled INTEGER NOT NULL DEFAULT 1
+                     CHECK (in_app_notices_enabled IN (0, 1)),
+                 desktop_notifications_enabled INTEGER NOT NULL DEFAULT 0
+                     CHECK (desktop_notifications_enabled IN (0, 1)),
+                 restore_workspace_on_startup INTEGER NOT NULL DEFAULT 1
+                     CHECK (restore_workspace_on_startup IN (0, 1)),
+                 git_worktrees_enabled INTEGER NOT NULL DEFAULT 0
+                     CHECK (git_worktrees_enabled IN (0, 1)),
+                 selected_profile_id INTEGER,
+                 FOREIGN KEY (selected_session_id) REFERENCES sessions(id)
+             );
+             CREATE TABLE IF NOT EXISTS sessions (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 project_dir TEXT NOT NULL,
+                 command TEXT NOT NULL,
+                 args_json TEXT NOT NULL,
+                 status TEXT NOT NULL,
+                 rows INTEGER NOT NULL CHECK (rows > 0),
+                 cols INTEGER NOT NULL CHECK (cols > 0),
+                 selected INTEGER NOT NULL DEFAULT 0 CHECK (selected IN (0, 1)),
+                 profile_id INTEGER,
+                 worktree_path TEXT,
+                 worktree_branch TEXT,
+                 worktree_subdirectory TEXT,
+                 worktree_removed INTEGER NOT NULL DEFAULT 0
+                     CHECK (worktree_removed IN (0, 1))
+             );
+             CREATE INDEX IF NOT EXISTS sessions_status_idx ON sessions(status);",
+        )?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS projects (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 path TEXT NOT NULL UNIQUE,
+                 pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+                 last_used_unix INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS projects_pinned_used_idx
+                 ON projects(pinned DESC, last_used_unix DESC);",
+        )?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS profiles (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL UNIQUE,
+                 agent_id TEXT NOT NULL,
+                 extra_args_json TEXT NOT NULL,
+                 project_path TEXT
+             );
+             CREATE INDEX IF NOT EXISTS profiles_agent_idx ON profiles(agent_id);",
+        )?;
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS profile_environment_variables (
+                 profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                 name TEXT NOT NULL,
+                 secret_id TEXT NOT NULL,
+                 PRIMARY KEY (profile_id, name),
+                 UNIQUE (profile_id, secret_id)
+             );
+             CREATE TABLE IF NOT EXISTS profile_secret_cleanup (
+                 profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                 secret_id TEXT NOT NULL,
+                 PRIMARY KEY (profile_id, secret_id)
+             );",
+        )?;
+        let session_columns = connection
+            .prepare("PRAGMA table_info(sessions)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !session_columns.iter().any(|name| name == "profile_id") {
+            connection.execute_batch("ALTER TABLE sessions ADD COLUMN profile_id INTEGER;")?;
+        }
+        if !session_columns.iter().any(|name| name == "worktree_path") {
+            connection.execute_batch("ALTER TABLE sessions ADD COLUMN worktree_path TEXT;")?;
+        }
+        if !session_columns.iter().any(|name| name == "worktree_branch") {
+            connection.execute_batch("ALTER TABLE sessions ADD COLUMN worktree_branch TEXT;")?;
+        }
+        if !session_columns
+            .iter()
+            .any(|name| name == "worktree_subdirectory")
+        {
+            connection
+                .execute_batch("ALTER TABLE sessions ADD COLUMN worktree_subdirectory TEXT;")?;
+        }
+        if !session_columns
+            .iter()
+            .any(|name| name == "worktree_removed")
+        {
+            connection.execute_batch(
+                "ALTER TABLE sessions
+                 ADD COLUMN worktree_removed INTEGER NOT NULL DEFAULT 0
+                     CHECK (worktree_removed IN (0, 1));",
+            )?;
+        }
+        connection.execute_batch(
+            "CREATE INDEX IF NOT EXISTS sessions_profile_idx ON sessions(profile_id);",
+        )?;
+        let app_state_columns = connection
+            .prepare("PRAGMA table_info(app_state)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "selected_project_id")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state ADD COLUMN selected_project_id INTEGER;
+                 CREATE INDEX IF NOT EXISTS app_state_project_idx
+                     ON app_state(selected_project_id);",
+            )?;
+        }
+        if !app_state_columns.iter().any(|name| name == "live_layout") {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN live_layout TEXT NOT NULL DEFAULT 'split_vertical';",
+            )?;
+        }
+        if !app_state_columns.iter().any(|name| name == "theme") {
+            connection.execute_batch(
+                "ALTER TABLE app_state ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark';",
+            )?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "in_app_notices_enabled")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN in_app_notices_enabled INTEGER NOT NULL DEFAULT 1
+                     CHECK (in_app_notices_enabled IN (0, 1));",
+            )?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "desktop_notifications_enabled")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN desktop_notifications_enabled INTEGER NOT NULL DEFAULT 0
+                     CHECK (desktop_notifications_enabled IN (0, 1));",
+            )?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "restore_workspace_on_startup")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN restore_workspace_on_startup INTEGER NOT NULL DEFAULT 1
+                     CHECK (restore_workspace_on_startup IN (0, 1));",
+            )?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "selected_profile_id")
+        {
+            connection
+                .execute_batch("ALTER TABLE app_state ADD COLUMN selected_profile_id INTEGER;")?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "git_worktrees_enabled")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN git_worktrees_enabled INTEGER NOT NULL DEFAULT 0
+                     CHECK (git_worktrees_enabled IN (0, 1));",
+            )?;
+        }
+        Ok(Self { connection })
+    }
+
+    pub fn recover_startup(&mut self) -> Result<Vec<StoredSession>> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "UPDATE sessions SET status = 'interrupted'
+             WHERE status IN ('running', 'error')",
+            [],
+        )?;
+        transaction.execute(
+            "UPDATE app_state SET selected_session_id = NULL
+             WHERE id = 1 AND selected_session_id IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM sessions WHERE id = selected_session_id
+               )",
+            [],
+        )?;
+        transaction.execute(
+            "UPDATE sessions SET selected = 0
+             WHERE id NOT IN (
+                 SELECT selected_session_id FROM app_state
+                 WHERE selected_session_id IS NOT NULL
+             )",
+            [],
+        )?;
+        transaction.commit()?;
+        self.list_sessions()
+    }
+
+    pub fn list_sessions(&self) -> Result<Vec<StoredSession>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, project_dir, command, args_json, status, rows, cols, selected, profile_id,
+                    worktree_path, worktree_branch, worktree_subdirectory, worktree_removed
+             FROM sessions ORDER BY id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let args_json: String = row.get(3)?;
+            let status: String = row.get(4)?;
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                args_json,
+                status,
+                row.get::<_, u16>(5)?,
+                row.get::<_, u16>(6)?,
+                row.get::<_, i64>(7)?,
+                row.get::<_, Option<i64>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, i64>(12)?,
+            ))
+        })?;
+
+        let mut sessions = Vec::new();
+        for row in rows {
+            let (
+                id,
+                project_dir,
+                command,
+                args_json,
+                status,
+                rows,
+                cols,
+                selected,
+                profile_id,
+                worktree_path,
+                worktree_branch,
+                project_subdirectory,
+                worktree_removed,
+            ) = row?;
+            let worktree_removed = setting_bool(worktree_removed, "removed worktree")?;
+            let worktree = match (worktree_path, worktree_branch, project_subdirectory) {
+                (None, None, None) => None,
+                (Some(path), Some(branch), project_subdirectory) => Some(SessionWorktree {
+                    path,
+                    branch,
+                    project_subdirectory,
+                    removed: worktree_removed,
+                }),
+                _ => anyhow::bail!("incomplete worktree metadata for persisted session {id}"),
+            };
+            if worktree.is_none() && worktree_removed {
+                anyhow::bail!(
+                    "session {id} has a removed-worktree flag without worktree metadata"
+                );
+            }
+            sessions.push(StoredSession {
+                id,
+                metadata: SessionMetadata {
+                    project_dir,
+                    command,
+                    args: serde_json::from_str(&args_json)
+                        .with_context(|| format!("invalid args_json for persisted session {id}"))?,
+                    worktree,
+                },
+                profile_id,
+                status: PersistedSessionStatus::from_str(&status)?,
+                rows,
+                cols,
+                selected: selected != 0,
+            });
+        }
+        Ok(sessions)
+    }
+
+    pub fn insert_session(
+        &mut self,
+        metadata: &SessionMetadata,
+        status: PersistedSessionStatus,
+        rows: u16,
+        cols: u16,
+    ) -> Result<i64> {
+        self.insert_session_with_profile(metadata, status, rows, cols, None)
+    }
+
+    pub fn insert_session_with_profile(
+        &mut self,
+        metadata: &SessionMetadata,
+        status: PersistedSessionStatus,
+        rows: u16,
+        cols: u16,
+        profile_id: Option<i64>,
+    ) -> Result<i64> {
+        let args_json = serde_json::to_string(&metadata.args)?;
+        let (
+            worktree_path,
+            worktree_branch,
+            worktree_subdirectory,
+            worktree_removed,
+        ) = metadata
+            .worktree
+            .as_ref()
+            .map(|worktree| {
+                (
+                    Some(worktree.path.as_str()),
+                    Some(worktree.branch.as_str()),
+                    worktree.project_subdirectory.as_deref(),
+                    worktree.removed as i64,
+                )
+            })
+            .unwrap_or((None, None, None, 0));
+        self.connection.execute(
+            "INSERT INTO sessions
+             (project_dir, command, args_json, status, rows, cols, selected, profile_id,
+              worktree_path, worktree_branch, worktree_subdirectory, worktree_removed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                metadata.project_dir,
+                metadata.command,
+                args_json,
+                status.as_str(),
+                rows,
+                cols,
+                profile_id,
+                worktree_path,
+                worktree_branch,
+                worktree_subdirectory,
+                worktree_removed
+            ],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    pub fn update_status(&mut self, id: i64, status: PersistedSessionStatus) -> Result<()> {
+        let changed = self.connection.execute(
+            "UPDATE sessions SET status = ?1 WHERE id = ?2",
+            params![status.as_str(), id],
+        )?;
+        if changed != 1 {
+            anyhow::bail!("persisted session {id} was not found");
+        }
+        Ok(())
+    }
+
+    pub fn cleanup_session_worktree(&mut self, id: i64, managed_root: &Path) -> Result<()> {
+        let session = self
+            .list_sessions()?
+            .into_iter()
+            .find(|session| session.id == id)
+            .with_context(|| format!("persisted session {id} was not found"))?;
+        if session.status != PersistedSessionStatus::Exited {
+            anyhow::bail!("worktrees can only be removed after UCAL observes the session exit");
+        }
+        let worktree = session
+            .metadata
+            .worktree
+            .as_ref()
+            .context("session has no UCAL-managed worktree")?;
+        if worktree.removed {
+            anyhow::bail!("session worktree has already been removed");
+        }
+        remove_managed_worktree(&session.metadata.project_dir, managed_root, worktree)?;
+        let changed = self.connection.execute(
+            "UPDATE sessions SET worktree_removed = 1
+             WHERE id = ?1 AND status = 'exited' AND worktree_removed = 0",
+            params![id],
+        )?;
+        if changed != 1 {
+            anyhow::bail!("session {id} changed before worktree cleanup could be recorded");
+        }
+        Ok(())
+    }
+
+    pub fn update_layout(&mut self, id: i64, rows: u16, cols: u16) -> Result<()> {
+        let changed = self.connection.execute(
+            "UPDATE sessions SET rows = ?1, cols = ?2 WHERE id = ?3",
+            params![rows, cols, id],
+        )?;
+        if changed != 1 {
+            anyhow::bail!("persisted session {id} was not found");
+        }
+        Ok(())
+    }
+
+    pub fn select_session(&mut self, id: i64) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let exists = transaction
+            .query_row(
+                "SELECT 1 FROM sessions WHERE id = ?1",
+                params![id],
+                |_row| Ok(()),
+            )
+            .optional()?;
+        if exists.is_none() {
+            anyhow::bail!("persisted session {id} was not found");
+        }
+
+        transaction.execute("UPDATE sessions SET selected = 0", [])?;
+        transaction.execute(
+            "UPDATE sessions SET selected = 1 WHERE id = ?1",
+            params![id],
+        )?;
+        transaction.execute(
+            "INSERT INTO app_state (id, selected_session_id) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET selected_session_id = excluded.selected_session_id",
+            params![id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn selected_session_id(&self) -> Result<Option<i64>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT selected_session_id FROM app_state WHERE id = 1",
+                [],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn clear_selected_project(&mut self) -> Result<()> {
+        self.connection.execute(
+            "UPDATE app_state SET selected_project_id = NULL WHERE id = 1",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn live_layout(&self) -> Result<LiveLayout> {
+        let stored = self
+            .connection
+            .query_row(
+                "SELECT live_layout FROM app_state WHERE id = 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        stored
+            .as_deref()
+            .map(LiveLayout::from_str)
+            .unwrap_or(Ok(LiveLayout::SplitVertical))
+    }
+
+    pub fn set_live_layout(&mut self, layout: LiveLayout) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO app_state (id, live_layout) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET live_layout = excluded.live_layout",
+            params![layout.as_str()],
+        )?;
+        Ok(())
+    }
+
+    pub fn settings(&self) -> Result<AppSettings> {
+        let stored = self
+            .connection
+            .query_row(
+                "SELECT theme, in_app_notices_enabled, desktop_notifications_enabled,
+                        restore_workspace_on_startup, git_worktrees_enabled
+                 FROM app_state WHERE id = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            theme,
+            notices_enabled,
+            desktop_notifications_enabled,
+            restore_workspace,
+            git_worktrees_enabled,
+        )) = stored
+        else {
+            return Ok(AppSettings::default());
+        };
+        Ok(AppSettings {
+            theme: ThemePreference::from_str(&theme)?,
+            in_app_notices_enabled: setting_bool(notices_enabled, "in-app notices")?,
+            desktop_notifications_enabled: setting_bool(
+                desktop_notifications_enabled,
+                "desktop notifications",
+            )?,
+            restore_workspace_on_startup: setting_bool(restore_workspace, "startup restore")?,
+            git_worktrees_enabled: setting_bool(git_worktrees_enabled, "Git worktrees")?,
+        })
+    }
+
+    pub fn set_settings(&mut self, settings: AppSettings) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO app_state
+                 (id, theme, in_app_notices_enabled, desktop_notifications_enabled,
+                  restore_workspace_on_startup, git_worktrees_enabled)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                 theme = excluded.theme,
+                 in_app_notices_enabled = excluded.in_app_notices_enabled,
+                 desktop_notifications_enabled = excluded.desktop_notifications_enabled,
+                 restore_workspace_on_startup = excluded.restore_workspace_on_startup,
+                 git_worktrees_enabled = excluded.git_worktrees_enabled",
+            params![
+                settings.theme.as_str(),
+                settings.in_app_notices_enabled as i64,
+                settings.desktop_notifications_enabled as i64,
+                settings.restore_workspace_on_startup as i64,
+                settings.git_worktrees_enabled as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_profiles(&self) -> Result<Vec<StoredProfile>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, agent_id, extra_args_json, project_path
+             FROM profiles ORDER BY name COLLATE NOCASE, id",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(statement);
+        let mut profiles = Vec::new();
+        for (id, name, agent_id, args_json, project_path) in rows {
+            let environment_variables = {
+                let mut statement = self.connection.prepare(
+                    "SELECT name, secret_id
+                     FROM profile_environment_variables
+                     WHERE profile_id = ?1 ORDER BY name COLLATE NOCASE, name",
+                )?;
+                let rows = statement.query_map(params![id], |row| {
+                    Ok(ProfileEnvironmentVariable {
+                        name: row.get(0)?,
+                        secret_id: row.get(1)?,
+                    })
+                })?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            profiles.push(StoredProfile {
+                id,
+                definition: ProfileDefinition {
+                    name,
+                    agent_id,
+                    extra_args: serde_json::from_str(&args_json)
+                        .with_context(|| format!("invalid extra_args_json for profile {id}"))?,
+                    project_path,
+                    environment_variables,
+                },
+            });
+        }
+        Ok(profiles)
+    }
+
+    pub fn create_profile(&mut self, profile: &ProfileDefinition) -> Result<i64> {
+        let profile = validate_profile_definition(profile)?;
+        let extra_args_json = serde_json::to_string(&profile.extra_args)?;
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO profiles (name, agent_id, extra_args_json, project_path)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                profile.name,
+                profile.agent_id,
+                extra_args_json,
+                profile.project_path
+            ],
+        )?;
+        let id = transaction.last_insert_rowid();
+        for variable in &profile.environment_variables {
+            transaction.execute(
+                "INSERT INTO profile_environment_variables (profile_id, name, secret_id)
+                 VALUES (?1, ?2, ?3)",
+                params![id, variable.name, variable.secret_id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    pub fn update_profile(&mut self, id: i64, profile: &ProfileDefinition) -> Result<()> {
+        let profile = validate_profile_definition(profile)?;
+        let extra_args_json = serde_json::to_string(&profile.extra_args)?;
+        let transaction = self.connection.transaction()?;
+        let old_secret_ids = {
+            let mut statement = transaction.prepare(
+                "SELECT secret_id FROM profile_environment_variables WHERE profile_id = ?1",
+            )?;
+            let rows = statement.query_map(params![id], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let changed = transaction.execute(
+            "UPDATE profiles
+             SET name = ?1, agent_id = ?2, extra_args_json = ?3, project_path = ?4
+             WHERE id = ?5",
+            params![
+                profile.name,
+                profile.agent_id,
+                extra_args_json,
+                profile.project_path,
+                id
+            ],
+        )?;
+        if changed != 1 {
+            anyhow::bail!("profile {id} was not found");
+        }
+        transaction.execute(
+            "DELETE FROM profile_environment_variables WHERE profile_id = ?1",
+            params![id],
+        )?;
+        let current_secret_ids = profile
+            .environment_variables
+            .iter()
+            .map(|variable| variable.secret_id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for secret_id in &old_secret_ids {
+            if !current_secret_ids.contains(secret_id.as_str()) {
+                transaction.execute(
+                    "INSERT OR IGNORE INTO profile_secret_cleanup (profile_id, secret_id)
+                     VALUES (?1, ?2)",
+                    params![id, secret_id],
+                )?;
+            }
+        }
+        for variable in &profile.environment_variables {
+            transaction.execute(
+                "INSERT INTO profile_environment_variables (profile_id, name, secret_id)
+                 VALUES (?1, ?2, ?3)",
+                params![id, variable.name, variable.secret_id],
+            )?;
+            transaction.execute(
+                "DELETE FROM profile_secret_cleanup
+                 WHERE profile_id = ?1 AND secret_id = ?2",
+                params![id, variable.secret_id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn profile_secret_ids(&self, id: i64) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare(
+            "SELECT secret_id FROM profile_environment_variables
+             WHERE profile_id = ?1 ORDER BY secret_id",
+        )?;
+        let rows = statement.query_map(params![id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn profile_secret_cleanup_ids(&self, id: i64) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare(
+            "SELECT secret_id FROM profile_secret_cleanup
+             WHERE profile_id = ?1 ORDER BY secret_id",
+        )?;
+        let rows = statement.query_map(params![id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn track_profile_secret_cleanup(&mut self, id: i64, secret_id: &str) -> Result<()> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO profile_secret_cleanup (profile_id, secret_id)
+             VALUES (?1, ?2)",
+            params![id, secret_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_profile_secret_cleanup(&mut self, id: i64, secret_ids: &[String]) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        for secret_id in secret_ids {
+            transaction.execute(
+                "DELETE FROM profile_secret_cleanup
+                 WHERE profile_id = ?1 AND secret_id = ?2",
+                params![id, secret_id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_profile(&mut self, id: i64) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let changed = transaction.execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
+        if changed != 1 {
+            anyhow::bail!("profile {id} was not found");
+        }
+        transaction.execute(
+            "UPDATE app_state SET selected_profile_id = NULL
+             WHERE id = 1 AND selected_profile_id = ?1",
+            params![id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn select_profile(&mut self, id: i64) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let exists = transaction
+            .query_row(
+                "SELECT 1 FROM profiles WHERE id = ?1",
+                params![id],
+                |_row| Ok(()),
+            )
+            .optional()?;
+        if exists.is_none() {
+            anyhow::bail!("profile {id} was not found");
+        }
+        transaction.execute(
+            "INSERT INTO app_state (id, selected_profile_id) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET selected_profile_id = excluded.selected_profile_id",
+            params![id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn selected_profile_id(&self) -> Result<Option<i64>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT selected_profile_id FROM app_state WHERE id = 1",
+                [],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn clear_selected_profile(&mut self) -> Result<()> {
+        self.connection.execute(
+            "UPDATE app_state SET selected_profile_id = NULL WHERE id = 1",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_project(&mut self, path: &str, pinned: bool) -> Result<StoredProject> {
+        let validated = validate_project_directory(path)?;
+        let normalized = validated
+            .canonicalize()
+            .unwrap_or(validated)
+            .to_string_lossy()
+            .to_string();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64;
+        self.connection.execute(
+            "INSERT INTO projects (path, pinned, last_used_unix)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET
+                 pinned = CASE WHEN excluded.pinned = 1 THEN 1 ELSE projects.pinned END,
+                 last_used_unix = excluded.last_used_unix",
+            params![normalized, pinned as i64, now],
+        )?;
+        let id = self.connection.query_row(
+            "SELECT id FROM projects WHERE path = ?1",
+            params![normalized],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let record = self.connection.query_row(
+            "SELECT id, path, pinned, last_used_unix FROM projects WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(StoredProject {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    pinned: row.get::<_, i64>(2)? != 0,
+                    last_used_unix: row.get(3)?,
+                })
+            },
+        )?;
+        Ok(record)
+    }
+
+    pub fn list_projects(&self) -> Result<Vec<StoredProject>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, path, pinned, last_used_unix
+             FROM projects
+             ORDER BY pinned DESC, last_used_unix DESC, id DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(StoredProject {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                pinned: row.get::<_, i64>(2)? != 0,
+                last_used_unix: row.get(3)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    pub fn set_project_pinned(&mut self, id: i64, pinned: bool) -> Result<()> {
+        let changed = self.connection.execute(
+            "UPDATE projects SET pinned = ?1 WHERE id = ?2",
+            params![pinned as i64, id],
+        )?;
+        if changed != 1 {
+            anyhow::bail!("persisted project {id} was not found");
+        }
+        Ok(())
+    }
+
+    pub fn remove_project(&mut self, id: i64) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let changed = transaction.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+        if changed != 1 {
+            anyhow::bail!("persisted project {id} was not found");
+        }
+        transaction.execute(
+            "UPDATE app_state SET selected_project_id = NULL
+             WHERE id = 1 AND selected_project_id = ?1",
+            params![id],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn select_project(&mut self, id: i64) -> Result<String> {
+        let path = self
+            .connection
+            .query_row(
+                "SELECT path FROM projects WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .context("persisted project was not found")?;
+        validate_project_directory(&path)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64;
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO app_state (id, selected_project_id) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET selected_project_id = excluded.selected_project_id",
+            params![id],
+        )?;
+        let changed = transaction.execute(
+            "UPDATE projects SET last_used_unix = ?1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        if changed != 1 {
+            anyhow::bail!("persisted project {id} was not found");
+        }
+        transaction.commit()?;
+        Ok(path)
+    }
+
+    pub fn selected_project_id(&self) -> Result<Option<i64>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT selected_project_id FROM app_state WHERE id = 1",
+                [],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+}
+
+impl SessionMetadata {
+    pub fn persistence_path() -> Result<PathBuf> {
+        let base = if let Ok(dir) = std::env::var("LOCALAPPDATA") {
+            PathBuf::from(dir)
+        } else if let Ok(dir) = std::env::var("XDG_STATE_HOME") {
+            PathBuf::from(dir)
+        } else {
+            let home = std::env::var("HOME").context("HOME is not set")?;
+            PathBuf::from(home).join(".local").join("state")
+        };
+        let dir = base.join("ucal");
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir.join("session.json"))
+    }
+
+    pub fn database_path() -> Result<PathBuf> {
+        Ok(Self::persistence_path()?.with_file_name("ucal.sqlite3"))
+    }
+}
+
+pub enum SessionEvent {
+    Output(Vec<u8>),
+    Exited(ExitStatus),
+}
+
+pub struct PtySession {
+    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    writer: Arc<Mutex<Option<Box<dyn Write + Send>>>>,
+    child: Arc<Mutex<Option<Box<dyn Child + Send + Sync>>>>,
+    events: Receiver<SessionEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    Running,
+    Idle,
+    WaitingForInput,
+    Exited(i32),
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionStatusTracker {
+    status: SessionStatus,
+    last_output_at: Instant,
+    waiting_patterns: Vec<String>,
+    output_tail: String,
+}
+
+impl SessionStatusTracker {
+    pub fn new(waiting_patterns: Vec<String>, now: Instant) -> Self {
+        Self {
+            status: SessionStatus::Running,
+            last_output_at: now,
+            waiting_patterns,
+            output_tail: String::new(),
+        }
+    }
+
+    pub fn status(&self) -> SessionStatus {
+        self.status
+    }
+
+    pub fn last_output_at(&self) -> Instant {
+        self.last_output_at
+    }
+
+    pub fn observe_output(&mut self, screen_text: &str, now: Instant) -> Option<SessionStatus> {
+        self.last_output_at = now;
+        if matches!(self.status, SessionStatus::Exited(_) | SessionStatus::Error) {
+            return None;
+        }
+        self.output_tail.push_str(screen_text);
+        if self.output_tail.len() > 8192 {
+            let cutoff = self.output_tail.len() - 4096;
+            let keep_from = self
+                .output_tail
+                .char_indices()
+                .find(|(index, _)| *index >= cutoff)
+                .map_or(0, |(index, _)| index);
+            self.output_tail.drain(..keep_from);
+        }
+
+        let waiting_pattern_matched = !self.waiting_patterns.is_empty()
+            && self
+                .waiting_patterns
+                .iter()
+                .any(|pattern| self.output_tail.contains(pattern));
+        let next_status =
+            if waiting_pattern_matched || self.status == SessionStatus::WaitingForInput {
+                SessionStatus::WaitingForInput
+            } else {
+                SessionStatus::Running
+            };
+        self.transition(next_status)
+    }
+
+    pub fn input_sent(&mut self) -> Option<SessionStatus> {
+        if matches!(self.status, SessionStatus::Exited(_) | SessionStatus::Error) {
+            return None;
+        }
+        self.output_tail.clear();
+        self.transition(SessionStatus::Running)
+    }
+
+    pub fn poll(&mut self, now: Instant) -> Option<SessionStatus> {
+        if self.status == SessionStatus::Running
+            && now.saturating_duration_since(self.last_output_at) >= SESSION_IDLE_THRESHOLD
+        {
+            self.transition(SessionStatus::Idle)
+        } else {
+            None
+        }
+    }
+
+    pub fn exit(&mut self, code: i32) -> Option<SessionStatus> {
+        self.transition(SessionStatus::Exited(code))
+    }
+
+    pub fn fail(&mut self) -> Option<SessionStatus> {
+        self.transition(SessionStatus::Error)
+    }
+
+    fn transition(&mut self, next: SessionStatus) -> Option<SessionStatus> {
+        if self.status == next {
+            None
+        } else {
+            self.status = next;
+            Some(next)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum ManagedEvent {
+    Output {
+        session_id: u64,
+        bytes: Vec<u8>,
+    },
+    Exited {
+        session_id: u64,
+        exit_code: i32,
+    },
+    Error {
+        session_id: u64,
+        message: String,
+    },
+    StatusChanged {
+        session_id: u64,
+        status: SessionStatus,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionSummary {
+    pub id: u64,
+    pub metadata: SessionMetadata,
+    pub status: SessionStatus,
+}
+
+fn indexed_or_rgb(color: vt100::Color) -> Option<[u8; 3]> {
+    match color {
+        vt100::Color::Default => None,
+        vt100::Color::Rgb(r, g, b) => Some([r, g, b]),
+        vt100::Color::Idx(index) => Some(match index {
+            0 => [12, 12, 12],
+            1 => [197, 15, 31],
+            2 => [19, 161, 14],
+            3 => [193, 156, 0],
+            4 => [0, 55, 218],
+            5 => [136, 23, 152],
+            6 => [58, 150, 221],
+            7 => [204, 204, 204],
+            8 => [118, 118, 118],
+            9 => [231, 72, 86],
+            10 => [59, 181, 74],
+            11 => [249, 241, 165],
+            12 => [59, 120, 255],
+            13 => [180, 0, 158],
+            14 => [97, 214, 214],
+            15 => [242, 242, 242],
+            _ => {
+                let level = index.saturating_sub(16);
+                if level < 216 {
+                    let r = level / 36;
+                    let g = (level % 36) / 6;
+                    let b = level % 6;
+                    let component = |value: u8| {
+                        if value == 0 {
+                            0
+                        } else {
+                            55 + (value * 40)
+                        }
+                    };
+                    [component(r), component(g), component(b)]
+                } else {
+                    let value = 8 + (level - 216) * 10;
+                    [value, value, value]
+                }
+            }
+        }),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalCell {
+    pub text: String,
+    pub foreground: Option<[u8; 3]>,
+    pub background: Option<[u8; 3]>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalMouseMode {
+    None,
+    Press,
+    PressRelease,
+    ButtonMotion,
+    AnyMotion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalMouseEncoding {
+    Default,
+    Utf8,
+    Sgr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalSnapshot {
+    pub rows: u16,
+    pub cols: u16,
+    pub cursor_row: u16,
+    pub cursor_col: u16,
+    pub application_cursor: bool,
+    pub bracketed_paste: bool,
+    pub mouse_mode: TerminalMouseMode,
+    pub mouse_encoding: TerminalMouseEncoding,
+    pub cells: Vec<Vec<TerminalCell>>,
+}
+
+struct ManagedSession {
+    metadata: SessionMetadata,
+    pty: PtySession,
+    status: SessionStatusTracker,
+    terminal: vt100::Parser,
+}
+
+pub struct SessionManager {
+    next_id: u64,
+    sessions: HashMap<u64, ManagedSession>,
+}
+
+impl Default for SessionManager {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            sessions: HashMap::new(),
+        }
+    }
+}
+
+impl SessionManager {
+    pub fn launch(&mut self, metadata: SessionMetadata) -> Result<u64> {
+        self.launch_with_waiting_patterns(metadata, Vec::new())
+    }
+
+    pub fn launch_with_waiting_patterns(
+        &mut self,
+        metadata: SessionMetadata,
+        waiting_patterns: Vec<String>,
+    ) -> Result<u64> {
+        self.launch_with_environment(metadata, waiting_patterns, HashMap::new())
+    }
+
+    pub fn launch_with_environment(
+        &mut self,
+        metadata: SessionMetadata,
+        waiting_patterns: Vec<String>,
+        environment: HashMap<String, Zeroizing<String>>,
+    ) -> Result<u64> {
+        let pty = PtySession::spawn_with_environment(&metadata, &environment)?;
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.sessions.insert(
+            id,
+            ManagedSession {
+                metadata,
+                pty,
+                status: SessionStatusTracker::new(waiting_patterns, Instant::now()),
+                terminal: vt100::Parser::new(24, 100, 1000),
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn summaries(&self) -> Vec<SessionSummary> {
+        let mut summaries: Vec<_> = self
+            .sessions
+            .iter()
+            .map(|(id, session)| SessionSummary {
+                id: *id,
+                metadata: session.metadata.clone(),
+                status: session.status.status(),
+            })
+            .collect();
+        summaries.sort_by_key(|summary| summary.id);
+        summaries
+    }
+
+    pub fn mark_worktree_removed(&mut self, session_id: u64) {
+        if let Some(worktree) = self
+            .sessions
+            .get_mut(&session_id)
+            .and_then(|session| session.metadata.worktree.as_mut())
+        {
+            worktree.removed = true;
+        }
+    }
+
+    pub fn status(&self, session_id: u64) -> Option<SessionStatus> {
+        self.sessions
+            .get(&session_id)
+            .map(|session| session.status.status())
+    }
+
+    pub fn last_output_at(&self, session_id: u64) -> Option<Instant> {
+        self.sessions
+            .get(&session_id)
+            .map(|session| session.status.last_output_at())
+    }
+
+    pub fn write(&mut self, session_id: u64, bytes: &[u8]) -> Result<()> {
+        let session = self
+            .sessions
+            .get_mut(&session_id)
+            .context("unknown session")?;
+        if matches!(
+            session.status.status(),
+            SessionStatus::Exited(_) | SessionStatus::Error
+        ) {
+            anyhow::bail!("session is not running");
+        }
+        session.pty.write(bytes)?;
+        session.status.input_sent();
+        Ok(())
+    }
+
+    pub fn stop(&mut self, session_id: u64) -> Result<()> {
+        let session = self
+            .sessions
+            .get_mut(&session_id)
+            .context("unknown session")?;
+        session.pty.stop()?;
+        session.status.exit(-1);
+        Ok(())
+    }
+
+    pub fn resize(&mut self, session_id: u64, rows: u16, cols: u16) -> Result<()> {
+        let session = self
+            .sessions
+            .get_mut(&session_id)
+            .context("unknown session")?;
+        session.terminal.set_size(rows, cols);
+        session.pty.resize(rows, cols)
+    }
+
+    pub fn terminal_snapshot(&self, session_id: u64) -> Option<TerminalSnapshot> {
+        let session = self.sessions.get(&session_id)?;
+        let screen = session.terminal.screen();
+        let (rows, cols) = screen.size();
+        let (cursor_row, cursor_col) = screen.cursor_position();
+        let mut cells = Vec::with_capacity(rows as usize);
+        for row in 0..rows {
+            let mut row_cells = Vec::with_capacity(cols as usize);
+            for col in 0..cols {
+                let cell = screen.cell(row, col);
+                let (foreground, background) = match cell {
+                    Some(cell) => (
+                        indexed_or_rgb(cell.fgcolor()),
+                        indexed_or_rgb(cell.bgcolor()),
+                    ),
+                    None => (None, None),
+                };
+                row_cells.push(TerminalCell {
+                    text: cell.map(|value| value.contents()).unwrap_or_default(),
+                    foreground,
+                    background,
+                    bold: cell.is_some_and(|value| value.bold()),
+                    italic: cell.is_some_and(|value| value.italic()),
+                    underline: cell.is_some_and(|value| value.underline()),
+                });
+            }
+            cells.push(row_cells);
+        }
+        Some(TerminalSnapshot {
+            rows,
+            cols,
+            cursor_row,
+            cursor_col,
+            application_cursor: screen.application_cursor(),
+            bracketed_paste: screen.bracketed_paste(),
+            mouse_mode: match screen.mouse_protocol_mode() {
+                vt100::MouseProtocolMode::None => TerminalMouseMode::None,
+                vt100::MouseProtocolMode::Press => TerminalMouseMode::Press,
+                vt100::MouseProtocolMode::PressRelease => TerminalMouseMode::PressRelease,
+                vt100::MouseProtocolMode::ButtonMotion => TerminalMouseMode::ButtonMotion,
+                vt100::MouseProtocolMode::AnyMotion => TerminalMouseMode::AnyMotion,
+            },
+            mouse_encoding: match screen.mouse_protocol_encoding() {
+                vt100::MouseProtocolEncoding::Default => TerminalMouseEncoding::Default,
+                vt100::MouseProtocolEncoding::Utf8 => TerminalMouseEncoding::Utf8,
+                vt100::MouseProtocolEncoding::Sgr => TerminalMouseEncoding::Sgr,
+            },
+            cells,
+        })
+    }
+
+    pub fn poll(&mut self) -> Vec<ManagedEvent> {
+        let mut events = Vec::new();
+        let now = Instant::now();
+        for (session_id, session) in &mut self.sessions {
+            let mut transitioned = None;
+            for _ in 0..64 {
+                match session.pty.try_recv() {
+                    Ok(Some(SessionEvent::Output(bytes))) => {
+                        if String::from_utf8_lossy(&bytes).contains("\u{1b}[6n") {
+                            session.pty.write(b"\x1b[1;1R").ok();
+                        }
+                        session.terminal.process(&bytes);
+                        let output_text = String::from_utf8_lossy(&bytes);
+                        if let Some(status) = session.status.observe_output(&output_text, now) {
+                            transitioned = Some(status);
+                        }
+                        events.push(ManagedEvent::Output {
+                            session_id: *session_id,
+                            bytes,
+                        });
+                    }
+                    Ok(Some(SessionEvent::Exited(status))) => {
+                        let exit_code = status.exit_code() as i32;
+                        transitioned = session.status.exit(exit_code);
+                        events.push(ManagedEvent::Exited {
+                            session_id: *session_id,
+                            exit_code,
+                        });
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        transitioned = session.status.fail();
+                        events.push(ManagedEvent::Error {
+                            session_id: *session_id,
+                            message: error.to_string(),
+                        });
+                        break;
+                    }
+                }
+            }
+            if transitioned.is_none() {
+                transitioned = session.status.poll(now);
+            }
+            if let Some(status) = transitioned {
+                events.push(ManagedEvent::StatusChanged {
+                    session_id: *session_id,
+                    status,
+                });
+            }
+        }
+        events
+    }
+}
+
+impl PtySession {
+    pub fn spawn(metadata: &SessionMetadata) -> Result<Self> {
+        Self::spawn_with_environment(metadata, &HashMap::new())
+    }
+
+    fn spawn_with_environment(
+        metadata: &SessionMetadata,
+        environment: &HashMap<String, Zeroizing<String>>,
+    ) -> Result<Self> {
+        let pty = native_pty_system();
+        let pair = pty
+            .openpty(PtySize {
+                rows: 24,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .context("failed to open PTY")?;
+
+        let mut command = CommandBuilder::new(&metadata.command);
+        command.args(&metadata.args);
+        command.cwd(metadata.working_directory());
+        for (name, value) in environment {
+            command.env(name, value.as_str());
+        }
+
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .context("failed to spawn configured process")?;
+        drop(pair.slave);
+
+        let (event_tx, event_rx) = channel();
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .context("failed to clone PTY reader")?;
+        let read_events = event_tx.clone();
+        thread::spawn(move || {
+            let mut buffer = [0_u8; 4096];
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        if read_events
+                            .send(SessionEvent::Output(buffer[..count].to_vec()))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let child = Arc::new(Mutex::new(Some(child)));
+        let writer = pair
+            .master
+            .take_writer()
+            .context("failed to take PTY writer")?;
+
+        Ok(Self {
+            master: Arc::new(Mutex::new(pair.master)),
+            writer: Arc::new(Mutex::new(Some(writer))),
+            child,
+            events: event_rx,
+        })
+    }
+
+    pub fn write(&self, bytes: &[u8]) -> Result<()> {
+        let mut slot = self.writer.lock().unwrap();
+        let writer = slot.as_mut().context("PTY writer is no longer available")?;
+        writer.write_all(bytes)?;
+        writer.flush()?;
+        Ok(())
+    }
+
+    pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
+        let master = self.master.lock().unwrap();
+        master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .context("failed to resize PTY")
+    }
+
+    pub fn try_recv(&self) -> Result<Option<SessionEvent>, TryRecvError> {
+        match self.events.try_recv() {
+            Ok(event) => Ok(Some(event)),
+            Err(TryRecvError::Empty) => {
+                let mut slot = self.child.lock().unwrap();
+                if let Some(child) = slot.as_mut() {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        return Ok(Some(SessionEvent::Exited(status)));
+                    }
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn stop(&self) -> Result<()> {
+        let mut slot = self.child.lock().unwrap();
+        if let Some(child) = slot.as_mut() {
+            child.kill()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_round_trips_through_json() {
+        let metadata = SessionMetadata {
+            project_dir: "/tmp/project".into(),
+            command: "echo".into(),
+            args: vec!["hello".into()],
+            worktree: None,
+        };
+        let json = serde_json::to_string(&metadata).unwrap();
+        let decoded: SessionMetadata = serde_json::from_str(&json).unwrap();
+        assert_eq!(metadata, decoded);
+    }
+
+    #[test]
+    fn legacy_session_metadata_defaults_to_no_worktree() {
+        let metadata: SessionMetadata =
+            serde_json::from_str(r#"{"project_dir":"C:\\work\\repo","command":"agent","args":[]}"#)
+                .unwrap();
+        assert!(metadata.worktree.is_none());
+        assert_eq!(
+            metadata.working_directory(),
+            PathBuf::from("C:\\work\\repo")
+        );
+    }
+
+    #[test]
+    fn failed_opt_in_worktree_setup_keeps_error_and_never_mutates_to_shared_fallback() {
+        let root =
+            std::env::temp_dir().join(format!("ucal-worktree-no-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("plain-folder");
+        std::fs::create_dir_all(&project).unwrap();
+        let mut metadata = SessionMetadata {
+            project_dir: project.to_string_lossy().into_owned(),
+            command: "agent".into(),
+            args: Vec::new(),
+            worktree: None,
+        };
+        let result =
+            prepare_session_worktree(&mut metadata, true, &root.join("worktrees"), "session-test");
+        assert!(result.is_err());
+        assert!(metadata.worktree.is_none());
+        assert_eq!(metadata.working_directory(), project);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn disabled_worktree_preparation_preserves_non_git_launch_behavior() {
+        let root =
+            std::env::temp_dir().join(format!("ucal-worktree-disabled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut metadata = SessionMetadata {
+            project_dir: root.to_string_lossy().into_owned(),
+            command: "agent".into(),
+            args: Vec::new(),
+            worktree: None,
+        };
+        assert!(!AppSettings::default().git_worktrees_enabled);
+        prepare_session_worktree(
+            &mut metadata,
+            false,
+            &root.join("worktrees"),
+            "session-test",
+        )
+        .unwrap();
+        assert!(metadata.worktree.is_none());
+        assert_eq!(metadata.working_directory(), root);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn worktree_metadata_selects_the_worktree_project_subdirectory() {
+        let worktree_path = PathBuf::from("app-data")
+            .join("worktrees")
+            .join("session-a");
+        let metadata = SessionMetadata {
+            project_dir: "source-repo/nested".into(),
+            command: "agent".into(),
+            args: Vec::new(),
+            worktree: Some(SessionWorktree {
+                path: worktree_path.to_string_lossy().into_owned(),
+                branch: "ucal/session/session-a".into(),
+                project_subdirectory: Some("nested".into()),
+                removed: false,
+            }),
+        };
+        assert_eq!(metadata.working_directory(), worktree_path.join("nested"));
+    }
+
+    #[test]
+    fn metadata_save_load_round_trips() {
+        let path = std::env::temp_dir().join(format!("ucal-store-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "echo".into(),
+            args: vec!["test".into()],
+            worktree: Some(SessionWorktree {
+                path: std::env::temp_dir()
+                    .join("ucal-persisted-worktree")
+                    .to_string_lossy()
+                    .into_owned(),
+                branch: "ucal/session/test-session".into(),
+                project_subdirectory: Some("nested".into()),
+                removed: false,
+            }),
+        };
+        let mut store = SqliteStore::open(&path).unwrap();
+        let id = store
+            .insert_session(&metadata, PersistedSessionStatus::Running, 24, 100)
+            .unwrap();
+        store.select_session(id).unwrap();
+        let sessions = store.recover_startup().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].metadata, metadata);
+        assert_eq!(sessions[0].status, PersistedSessionStatus::Interrupted);
+        assert_eq!(store.selected_session_id().unwrap(), Some(id));
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn spawned_process_reports_output_and_exit() {
+        #[cfg(windows)]
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "cmd.exe".into(),
+            args: vec!["/C".into(), "echo ucal-pty-test".into()],
+            worktree: None,
+        };
+
+        #[cfg(not(windows))]
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "sh".into(),
+            args: vec!["-c".into(), "printf ucal-pty-test".into()],
+            worktree: None,
+        };
+
+        let session = PtySession::spawn(&metadata).unwrap();
+        let mut saw_output = false;
+        let mut saw_exit = false;
+
+        for _ in 0..200 {
+            if let Ok(Some(event)) = session.try_recv() {
+                match event {
+                    SessionEvent::Output(bytes) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        saw_output |= text.contains("ucal-pty-test");
+                        if text.contains("\u{1b}[6n") {
+                            session.write(b"\x1b[1;1R").ok();
+                        }
+                    }
+                    SessionEvent::Exited(status) => {
+                        saw_exit = status.exit_code() == 0;
+                        break;
+                    }
+                }
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(saw_output, "expected process output");
+        assert!(saw_exit, "expected process exit status");
+    }
+
+    #[test]
+    fn pty_process_starts_in_the_persisted_worktree_path() {
+        let root = std::env::temp_dir().join(format!("ucal-worktree-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("shared-project");
+        let worktree = root.join("session-worktree");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        #[cfg(windows)]
+        let (command, args) = ("cmd.exe", vec!["/C".into(), "cd".into()]);
+        #[cfg(not(windows))]
+        let (command, args) = ("sh", vec!["-c".into(), "pwd".into()]);
+        let metadata = SessionMetadata {
+            project_dir: project.to_string_lossy().into_owned(),
+            command: command.into(),
+            args,
+            worktree: Some(SessionWorktree {
+                path: worktree.to_string_lossy().into_owned(),
+                branch: "ucal/session/cwd-test".into(),
+                project_subdirectory: None,
+                removed: false,
+            }),
+        };
+        let session = PtySession::spawn(&metadata).unwrap();
+        let mut output = String::new();
+        let mut exited = false;
+        for _ in 0..200 {
+            if let Ok(Some(event)) = session.try_recv() {
+                match event {
+                    SessionEvent::Output(bytes) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        if text.contains("\u{1b}[6n") {
+                            session.write(b"\x1b[1;1R").unwrap();
+                        }
+                        output.push_str(&text);
+                    }
+                    SessionEvent::Exited(status) => {
+                        exited = status.exit_code() == 0;
+                        break;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        if !exited {
+            session.stop().unwrap();
+        }
+        let started_in_worktree = output.contains(worktree.to_string_lossy().as_ref());
+        drop(session);
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(exited, "worktree cwd process did not exit: {output:?}");
+        assert!(
+            started_in_worktree,
+            "process did not start in its worktree: {output:?}"
+        );
+    }
+
+    #[test]
+    fn profile_environment_is_injected_into_the_child_not_session_metadata() {
+        let secret = "ucal-profile-secret-test";
+        #[cfg(windows)]
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "cmd.exe".into(),
+            args: vec!["/C".into(), "echo %UCAL_PROFILE_TEST_SECRET%".into()],
+            worktree: None,
+        };
+        #[cfg(not(windows))]
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "printf %s \"$UCAL_PROFILE_TEST_SECRET\"".into(),
+            ],
+            worktree: None,
+        };
+        let environment = HashMap::from([(
+            "UCAL_PROFILE_TEST_SECRET".into(),
+            Zeroizing::new(secret.to_string()),
+        )]);
+        let session = PtySession::spawn_with_environment(&metadata, &environment).unwrap();
+        let mut output = Vec::new();
+        let mut exit_code = None;
+        for _ in 0..200 {
+            if let Ok(Some(event)) = session.try_recv() {
+                match event {
+                    SessionEvent::Output(bytes) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        if text.contains("\u{1b}[6n") {
+                            session.write(b"\x1b[1;1R").unwrap();
+                        }
+                        output.extend(bytes);
+                        if String::from_utf8_lossy(&output).contains(secret) {
+                            break;
+                        }
+                    }
+                    SessionEvent::Exited(status) => {
+                        exit_code = Some(status.exit_code());
+                        break;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        if exit_code.is_none() {
+            session.stop().unwrap();
+        }
+        let output = String::from_utf8_lossy(&output);
+        assert!(
+            output.contains(secret),
+            "expected child env output (bytes={}, exit_code={exit_code:?}, output={:?})",
+            output.len(),
+            output.replace(secret, "[redacted]")
+        );
+        assert!(!serde_json::to_string(&metadata).unwrap().contains(secret));
+    }
+
+    #[test]
+    fn session_manager_keeps_output_and_lifecycle_isolated() {
+        let metadata_a = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: if cfg!(windows) {
+                "cmd.exe".into()
+            } else {
+                "sh".into()
+            },
+            args: if cfg!(windows) {
+                vec!["/C".into(), "echo session-alpha".into()]
+            } else {
+                vec!["-c".into(), "printf session-alpha".into()]
+            },
+            worktree: None,
+        };
+        let metadata_b = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: if cfg!(windows) {
+                "cmd.exe".into()
+            } else {
+                "sh".into()
+            },
+            args: if cfg!(windows) {
+                vec!["/C".into(), "echo session-beta".into()]
+            } else {
+                vec!["-c".into(), "printf session-beta".into()]
+            },
+            worktree: None,
+        };
+
+        let mut manager = SessionManager::default();
+        let alpha = manager.launch(metadata_a).unwrap();
+        let beta = manager.launch(metadata_b).unwrap();
+        let mut alpha_output = false;
+        let mut beta_output = false;
+        let mut alpha_exit = false;
+        let mut beta_exit = false;
+
+        for _ in 0..500 {
+            for event in manager.poll() {
+                match event {
+                    ManagedEvent::Output { session_id, bytes } => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        if session_id == alpha {
+                            alpha_output |= text.contains("session-alpha");
+                            assert!(!text.contains("session-beta"));
+                        }
+                        if session_id == beta {
+                            beta_output |= text.contains("session-beta");
+                            assert!(!text.contains("session-alpha"));
+                        }
+                    }
+                    ManagedEvent::Exited { session_id, .. } => {
+                        if session_id == alpha {
+                            alpha_exit = true;
+                        }
+                        if session_id == beta {
+                            beta_exit = true;
+                        }
+                    }
+                    ManagedEvent::Error { .. } => {}
+                    ManagedEvent::StatusChanged { .. } => {}
+                }
+            }
+            if alpha_output && beta_output && alpha_exit && beta_exit {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert!(alpha_output);
+        assert!(beta_output);
+        assert!(alpha_exit);
+        assert!(beta_exit);
+        assert_eq!(manager.status(alpha), Some(SessionStatus::Exited(0)));
+        assert_eq!(manager.status(beta), Some(SessionStatus::Exited(0)));
+    }
+
+    #[test]
+    fn stopping_one_session_does_not_change_another() {
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: if cfg!(windows) {
+                "powershell.exe".into()
+            } else {
+                "sh".into()
+            },
+            args: if cfg!(windows) {
+                vec![
+                    "-NoProfile".into(),
+                    "-Command".into(),
+                    "Start-Sleep -Seconds 30".into(),
+                ]
+            } else {
+                vec!["-c".into(), "sleep 30".into()]
+            },
+            worktree: None,
+        };
+
+        let mut manager = SessionManager::default();
+        let stopped = manager.launch(metadata.clone()).unwrap();
+        let running = manager.launch(metadata).unwrap();
+        manager.write(stopped, b"echo stopped-session\r").unwrap();
+        manager.write(running, b"echo running-session\r").unwrap();
+        manager.stop(stopped).unwrap();
+
+        assert_eq!(manager.status(stopped), Some(SessionStatus::Exited(-1)));
+        assert_eq!(manager.status(running), Some(SessionStatus::Running));
+
+        manager.stop(running).unwrap();
+    }
+
+    #[test]
+    fn terminal_parser_handles_ansi_utf8_cursor_and_resize() {
+        let mut parser = vt100::Parser::new(4, 20, 100);
+        parser.process(b"Hello \x1b[31mworld\x1b[0m\n");
+        parser.process("日本".as_bytes());
+        parser.process(b"\x1b[2;5HOK");
+
+        assert!(parser.screen().contents().contains("Hello"));
+        assert!(parser.screen().contents().contains("world"));
+        assert!(parser.screen().contents().contains("日本"));
+        assert_eq!(parser.screen().cursor_position(), (1, 6));
+
+        parser.set_size(8, 40);
+        assert_eq!(parser.screen().size(), (8, 40));
+
+        parser.process(b"\x1b[?1h\x1b[?2004h");
+        assert!(parser.screen().application_cursor());
+        assert!(parser.screen().bracketed_paste());
+        parser.process(b"\x1b[?1l\x1b[?2004l");
+        assert!(!parser.screen().application_cursor());
+        assert!(!parser.screen().bracketed_paste());
+
+        parser.process(b"\x1b[?1002h\x1b[?1006h");
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::ButtonMotion
+        );
+        assert_eq!(
+            parser.screen().mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Sgr
+        );
+        parser.process(b"\x1b[?1002l\x1b[?1006l");
+        assert_eq!(
+            parser.screen().mouse_protocol_mode(),
+            vt100::MouseProtocolMode::None
+        );
+        assert_eq!(
+            parser.screen().mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Default
+        );
+    }
+
+    #[test]
+    fn session_manager_resize_isolated_by_session() {
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: if cfg!(windows) {
+                "cmd.exe".into()
+            } else {
+                "sh".into()
+            },
+            args: if cfg!(windows) {
+                vec!["/C".into(), "echo resize-alpha".into()]
+            } else {
+                vec!["-c".into(), "printf resize-alpha".into()]
+            },
+            worktree: None,
+        };
+
+        let mut manager = SessionManager::default();
+        let alpha = manager.launch(metadata.clone()).unwrap();
+        let beta = manager.launch(metadata).unwrap();
+
+        manager.resize(alpha, 30, 120).unwrap();
+        let alpha_snapshot = manager.terminal_snapshot(alpha).unwrap();
+        let beta_snapshot = manager.terminal_snapshot(beta).unwrap();
+
+        assert_eq!((alpha_snapshot.rows, alpha_snapshot.cols), (30, 120));
+        assert_eq!((beta_snapshot.rows, beta_snapshot.cols), (24, 100));
+
+        manager.stop(alpha).unwrap();
+        manager.stop(beta).unwrap();
+    }
+
+    #[test]
+    fn agent_registry_parses_valid_toml() {
+        let registry = AgentRegistry::parse(
+            r#"[agents.review]
+name = "Review Agent"
+executable = "review-cli"
+args = ["--mode", "review"]
+version_check = ["--version"]
+waiting_for_input = ["Approve this action?", "Enter your choice:"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(registry.agents.len(), 1);
+        let (id, agent) = &registry.agents[0];
+        assert_eq!(id, "review");
+        assert_eq!(agent.name, "Review Agent");
+        assert_eq!(agent.args, vec!["--mode", "review"]);
+        assert_eq!(agent.version_check, Some(vec!["--version".to_string()]));
+        assert_eq!(
+            agent.waiting_for_input,
+            vec!["Approve this action?", "Enter your choice:"]
+        );
+    }
+
+    #[test]
+    fn version_check_argv_preserves_argument_boundaries_and_optional_legacy_config() {
+        let registry = AgentRegistry::parse(
+            r#"[agents.check]
+name = "Version Check"
+executable = "checker"
+version_check = ["--version", "two words", "; $HOME"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            registry.agents[0].1.version_check,
+            Some(vec![
+                "--version".to_string(),
+                "two words".to_string(),
+                "; $HOME".to_string()
+            ])
+        );
+
+        let legacy = AgentRegistry::parse(
+            r#"[agents.legacy]
+name = "Legacy Config"
+executable = "legacy"
+"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.agents[0].1.version_check, None);
+    }
+
+    #[test]
+    fn agent_registry_rejects_invalid_toml_and_missing_fields() {
+        assert!(AgentRegistry::parse("agents =").is_err());
+        assert!(AgentRegistry::parse(
+            r#"[agents.bad]
+name = ""
+executable = ""
+"#
+        )
+        .is_err());
+        assert!(AgentRegistry::parse(
+            r#"[agents.bad]
+name = "Bad"
+"#
+        )
+        .is_err());
+        assert!(AgentRegistry::parse(
+            r#"[agents.bad]
+name = "Bad"
+executable = "bad"
+waiting_for_input = [""]
+"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn session_status_tracker_uses_injected_time_and_explicit_patterns() {
+        let start = Instant::now();
+        let mut tracker = SessionStatusTracker::new(vec!["Approve this action?".into()], start);
+        assert_eq!(tracker.status(), SessionStatus::Running);
+
+        assert_eq!(
+            tracker.poll(start + SESSION_IDLE_THRESHOLD - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(
+            tracker.poll(start + SESSION_IDLE_THRESHOLD),
+            Some(SessionStatus::Idle)
+        );
+
+        let output_at = start + SESSION_IDLE_THRESHOLD + Duration::from_secs(1);
+        assert_eq!(
+            tracker.observe_output("Approve this action?", output_at),
+            Some(SessionStatus::WaitingForInput)
+        );
+        assert_eq!(tracker.last_output_at(), output_at);
+        assert_eq!(tracker.input_sent(), Some(SessionStatus::Running));
+        assert_eq!(tracker.exit(0), Some(SessionStatus::Exited(0)));
+        assert_eq!(
+            tracker.observe_output("late output", output_at + Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(tracker.status(), SessionStatus::Exited(0));
+    }
+
+    #[test]
+    fn unconfigured_waiting_text_does_not_change_session_status() {
+        let now = Instant::now();
+        let mut tracker = SessionStatusTracker::new(Vec::new(), now);
+        assert_eq!(
+            tracker.observe_output("Approve this action?", now + Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(tracker.status(), SessionStatus::Running);
+    }
+
+    #[test]
+    fn session_status_tracker_preserves_error_state() {
+        let now = Instant::now();
+        let mut tracker = SessionStatusTracker::new(Vec::new(), now);
+        assert_eq!(tracker.fail(), Some(SessionStatus::Error));
+        assert_eq!(tracker.poll(now + SESSION_IDLE_THRESHOLD), None);
+        assert_eq!(tracker.status(), SessionStatus::Error);
+    }
+
+    #[test]
+    fn agent_launch_prepares_structured_argv_without_shell_interpolation() {
+        let config = if cfg!(windows) {
+            r#"[agents.echo-agent]
+name = "Echo Agent"
+executable = "cmd.exe"
+args = ["/C", "echo", "two words", "--literal=; not a shell command"]
+"#
+        } else {
+            r#"[agents.echo-agent]
+name = "Echo Agent"
+executable = "sh"
+args = ["-c", "printf '%s' \"$1\"", "ucal", "two words", "--literal=; not a shell command"]
+"#
+        };
+        let registry = AgentRegistry::parse(config).unwrap();
+        let project_dir = std::env::temp_dir();
+        let metadata = registry
+            .prepare_launch("echo-agent", project_dir.to_str().unwrap())
+            .unwrap();
+        assert_eq!(metadata.project_dir, project_dir.display().to_string());
+        if cfg!(windows) {
+            assert_eq!(
+                metadata.args,
+                vec!["/C", "echo", "two words", "--literal=; not a shell command"]
+            );
+        } else {
+            assert_eq!(
+                metadata.args,
+                vec![
+                    "-c",
+                    "printf '%s' \"$1\"",
+                    "ucal",
+                    "two words",
+                    "--literal=; not a shell command"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn profile_launch_validates_bindings_and_appends_structured_arguments() {
+        let config = if cfg!(windows) {
+            r#"[agents.echo-agent]
+name = "Echo Agent"
+executable = "cmd.exe"
+args = ["/C", "echo", "base argument"]
+"#
+        } else {
+            r#"[agents.echo-agent]
+name = "Echo Agent"
+executable = "sh"
+args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
+"#
+        };
+        let registry = AgentRegistry::parse(config).unwrap();
+        let fallback_project = std::env::temp_dir();
+        let profile = ProfileDefinition {
+            name: "Review".into(),
+            agent_id: "echo-agent".into(),
+            extra_args: vec!["two words".into(), "--literal=; not shell".into()],
+            project_path: None,
+            environment_variables: vec![ProfileEnvironmentVariable {
+                name: "API_TOKEN".into(),
+                secret_id: "profile-secret-one".into(),
+            }],
+        };
+        let metadata = registry
+            .prepare_profile_launch(&profile, fallback_project.to_str().unwrap())
+            .unwrap();
+        let mut expected: Vec<String> = if cfg!(windows) {
+            vec!["/C".into(), "echo".into(), "base argument".into()]
+        } else {
+            vec![
+                "-c".into(),
+                "printf '%s' \"$1\"".into(),
+                "ucal".into(),
+                "base argument".into(),
+            ]
+        };
+        expected.extend(["two words".into(), "--literal=; not shell".into()]);
+        assert_eq!(metadata.args, expected);
+        assert!(registry
+            .prepare_profile_launch(
+                &ProfileDefinition {
+                    agent_id: "missing-agent".into(),
+                    ..profile.clone()
+                },
+                fallback_project.to_str().unwrap()
+            )
+            .is_err());
+        assert!(registry
+            .prepare_profile_launch(
+                &ProfileDefinition {
+                    project_path: Some("MISSING-UCAL-PROFILE-PROJECT".into()),
+                    ..profile
+                },
+                fallback_project.to_str().unwrap()
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn sqlite_layout_and_selection_round_trip() {
+        let path = std::env::temp_dir().join(format!("ucal-layout-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let metadata = SessionMetadata {
+            project_dir: "/tmp/project".into(),
+            command: "agent".into(),
+            args: vec!["--mode".into(), "review".into()],
+            worktree: None,
+        };
+
+        let mut store = SqliteStore::open(&path).unwrap();
+        let id = store
+            .insert_session(&metadata, PersistedSessionStatus::Exited, 24, 80)
+            .unwrap();
+        store.update_layout(id, 36, 140).unwrap();
+        store.select_session(id).unwrap();
+        let sessions = store.list_sessions().unwrap();
+        assert_eq!(sessions[0].rows, 36);
+        assert_eq!(sessions[0].cols, 140);
+        assert!(sessions[0].selected);
+        assert_eq!(store.selected_session_id().unwrap(), Some(id));
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn sqlite_workspace_state_survives_restart_without_reattaching_sessions() {
+        let path = std::env::temp_dir().join(format!(
+            "ucal-workspace-state-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let project_path = std::env::temp_dir();
+        let metadata = SessionMetadata {
+            project_dir: project_path.display().to_string(),
+            command: "agent".into(),
+            args: vec!["--resume".into()],
+            worktree: None,
+        };
+
+        let (project_id, session_id) = {
+            let mut store = SqliteStore::open(&path).unwrap();
+            let project = store
+                .upsert_project(project_path.to_str().unwrap(), true)
+                .unwrap();
+            let session_id = store
+                .insert_session(&metadata, PersistedSessionStatus::Running, 24, 80)
+                .unwrap();
+            store.select_project(project.id).unwrap();
+            store.select_session(session_id).unwrap();
+            store.set_live_layout(LiveLayout::Grid6).unwrap();
+            (project.id, session_id)
+        };
+
+        let mut store = SqliteStore::open(&path).unwrap();
+        let sessions = store.recover_startup().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, session_id);
+        assert_eq!(sessions[0].status, PersistedSessionStatus::Interrupted);
+        assert!(sessions[0].selected);
+        assert_eq!(store.selected_session_id().unwrap(), Some(session_id));
+        assert_eq!(store.selected_project_id().unwrap(), Some(project_id));
+        assert_eq!(store.live_layout().unwrap(), LiveLayout::Grid6);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn startup_clears_a_removed_selected_session_but_keeps_layout() {
+        let path = std::env::temp_dir().join(format!(
+            "ucal-stale-selection-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "agent".into(),
+            args: Vec::new(),
+            worktree: None,
+        };
+
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            let session_id = store
+                .insert_session(&metadata, PersistedSessionStatus::Exited, 24, 80)
+                .unwrap();
+            store.select_session(session_id).unwrap();
+            store.set_live_layout(LiveLayout::Focus).unwrap();
+            store
+                .connection
+                .execute_batch("PRAGMA foreign_keys = OFF;")
+                .unwrap();
+            store
+                .connection
+                .execute("DELETE FROM sessions WHERE id = ?1", params![session_id])
+                .unwrap();
+        }
+
+        let mut store = SqliteStore::open(&path).unwrap();
+        assert!(store.recover_startup().unwrap().is_empty());
+        assert_eq!(store.selected_session_id().unwrap(), None);
+        assert_eq!(store.live_layout().unwrap(), LiveLayout::Focus);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn existing_app_state_schema_migrates_with_default_live_layout() {
+        let path = std::env::temp_dir().join(format!(
+            "ucal-layout-migration-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE app_state (
+                         id INTEGER PRIMARY KEY CHECK (id = 1),
+                         selected_session_id INTEGER
+                     );
+                     CREATE TABLE sessions (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         project_dir TEXT NOT NULL,
+                         command TEXT NOT NULL,
+                         args_json TEXT NOT NULL,
+                         status TEXT NOT NULL,
+                         rows INTEGER NOT NULL,
+                         cols INTEGER NOT NULL,
+                         selected INTEGER NOT NULL DEFAULT 0
+                     );
+                     INSERT INTO app_state (id, selected_session_id) VALUES (1, NULL);",
+                )
+                .unwrap();
+        }
+
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(store.live_layout().unwrap(), LiveLayout::SplitVertical);
+        assert_eq!(store.selected_project_id().unwrap(), None);
+        assert_eq!(store.settings().unwrap(), AppSettings::default());
+        assert_eq!(store.selected_profile_id().unwrap(), None);
+        assert!(store.list_profiles().unwrap().is_empty());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn sqlite_settings_round_trip_and_invalid_theme_is_reported() {
+        let path =
+            std::env::temp_dir().join(format!("ucal-settings-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let settings = AppSettings {
+            theme: ThemePreference::Light,
+            in_app_notices_enabled: false,
+            desktop_notifications_enabled: true,
+            restore_workspace_on_startup: false,
+            git_worktrees_enabled: true,
+        };
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            store.set_settings(settings).unwrap();
+        }
+
+        let store = SqliteStore::open(&path).unwrap();
+        assert_eq!(store.settings().unwrap(), settings);
+        store
+            .connection
+            .execute("UPDATE app_state SET theme = 'system' WHERE id = 1", [])
+            .unwrap();
+        assert!(store.settings().is_err());
+        store
+            .connection
+            .execute("UPDATE app_state SET theme = 'light' WHERE id = 1", [])
+            .unwrap();
+        store
+            .connection
+            .execute_batch("PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE app_state SET desktop_notifications_enabled = 2 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        assert!(store.settings().is_err());
+        store
+            .connection
+            .execute(
+                "UPDATE app_state SET desktop_notifications_enabled = 1 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE app_state SET in_app_notices_enabled = 2 WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        assert!(store.settings().is_err());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn sqlite_profiles_support_crud_selection_and_safe_project_validation() {
+        let path =
+            std::env::temp_dir().join(format!("ucal-profiles-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let project_path = std::env::temp_dir();
+        let profile = ProfileDefinition {
+            name: "  Review  ".into(),
+            agent_id: "codex".into(),
+            extra_args: vec!["two words".into(), "--mode=review".into()],
+            project_path: Some(project_path.display().to_string()),
+            environment_variables: vec![ProfileEnvironmentVariable {
+                name: "API_TOKEN".into(),
+                secret_id: "profile-secret-1".into(),
+            }],
+        };
+        let mut store = SqliteStore::open(&path).unwrap();
+        let id = store.create_profile(&profile).unwrap();
+        assert_eq!(store.list_profiles().unwrap()[0].definition.name, "Review");
+        assert_eq!(
+            store.list_profiles().unwrap()[0]
+                .definition
+                .environment_variables,
+            profile.environment_variables
+        );
+        store.select_profile(id).unwrap();
+        assert_eq!(store.selected_profile_id().unwrap(), Some(id));
+        let session_id = store
+            .insert_session_with_profile(
+                &SessionMetadata {
+                    project_dir: project_path.display().to_string(),
+                    command: "codex".into(),
+                    args: Vec::new(),
+                    worktree: None,
+                },
+                PersistedSessionStatus::Exited,
+                24,
+                80,
+                Some(id),
+            )
+            .unwrap();
+        assert_eq!(
+            store
+                .list_sessions()
+                .unwrap()
+                .into_iter()
+                .find(|session| session.id == session_id)
+                .unwrap()
+                .profile_id,
+            Some(id)
+        );
+
+        let updated = ProfileDefinition {
+            name: "Review with tests".into(),
+            agent_id: "codex".into(),
+            extra_args: vec!["--tests".into()],
+            project_path: None,
+            environment_variables: Vec::new(),
+        };
+        store.update_profile(id, &updated).unwrap();
+        assert_eq!(store.list_profiles().unwrap()[0].definition, updated);
+        assert_eq!(
+            store.profile_secret_cleanup_ids(id).unwrap(),
+            vec!["profile-secret-1"]
+        );
+        assert_eq!(store.selected_profile_id().unwrap(), Some(id));
+
+        assert!(store
+            .create_profile(&ProfileDefinition {
+                name: "Invalid project".into(),
+                project_path: Some("MISSING-UCAL-PROFILE-PROJECT".into()),
+                ..updated.clone()
+            })
+            .is_err());
+        assert!(store
+            .create_profile(&ProfileDefinition {
+                name: "Invalid agent".into(),
+                agent_id: String::new(),
+                ..updated.clone()
+            })
+            .is_err());
+        assert!(store
+            .create_profile(&ProfileDefinition {
+                name: "Invalid environment name".into(),
+                environment_variables: vec![ProfileEnvironmentVariable {
+                    name: "BAD=NAME".into(),
+                    secret_id: "profile-secret-invalid".into(),
+                }],
+                ..updated.clone()
+            })
+            .is_err());
+
+        store.delete_profile(id).unwrap();
+        assert!(store.list_profiles().unwrap().is_empty());
+        assert_eq!(store.selected_profile_id().unwrap(), None);
+        assert_eq!(
+            store
+                .list_sessions()
+                .unwrap()
+                .into_iter()
+                .find(|session| session.id == session_id)
+                .unwrap()
+                .profile_id,
+            Some(id)
+        );
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn existing_profiles_and_sessions_migrate_without_secret_values() {
+        let path = std::env::temp_dir().join(format!(
+            "ucal-profile-secret-migration-{}.sqlite3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE profiles (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         name TEXT NOT NULL UNIQUE,
+                         agent_id TEXT NOT NULL,
+                         extra_args_json TEXT NOT NULL,
+                         project_path TEXT
+                     );
+                     INSERT INTO profiles (name, agent_id, extra_args_json)
+                     VALUES ('Legacy', 'codex', '[]');
+                     CREATE TABLE sessions (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         project_dir TEXT NOT NULL,
+                         command TEXT NOT NULL,
+                         args_json TEXT NOT NULL,
+                         status TEXT NOT NULL,
+                         rows INTEGER NOT NULL,
+                         cols INTEGER NOT NULL,
+                         selected INTEGER NOT NULL DEFAULT 0
+                     );
+                     INSERT INTO sessions (project_dir, command, args_json, status, rows, cols)
+                     VALUES ('C:\\\\work', 'codex', '[]', 'exited', 24, 80);",
+                )
+                .unwrap();
+        }
+
+        let store = SqliteStore::open(&path).unwrap();
+        let profiles = store.list_profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert!(profiles[0].definition.environment_variables.is_empty());
+        let sessions = store.list_sessions().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].profile_id, None);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn project_directory_validation_rejects_missing_and_file_paths() {
+        assert!(validate_project_directory("").is_err());
+        assert!(validate_project_directory("MISSING-UCAL-PROJECT-PATH").is_err());
+
+        let file =
+            std::env::temp_dir().join(format!("ucal-project-file-{}.txt", std::process::id()));
+        std::fs::write(&file, "not a directory").unwrap();
+        assert!(validate_project_directory(file.to_str().unwrap()).is_err());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn sqlite_projects_round_trip_pin_and_selection() {
+        let path =
+            std::env::temp_dir().join(format!("ucal-project-store-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let project_dir = std::env::temp_dir();
+
+        let mut store = SqliteStore::open(&path).unwrap();
+        let project = store
+            .upsert_project(project_dir.to_str().unwrap(), true)
+            .unwrap();
+        assert!(project.pinned);
+        assert_eq!(store.select_project(project.id).unwrap(), project.path);
+        assert_eq!(store.selected_project_id().unwrap(), Some(project.id));
+        let projects = store.list_projects().unwrap();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].path, project.path);
+        store.set_project_pinned(project.id, false).unwrap();
+        assert!(!store.list_projects().unwrap()[0].pinned);
+        store.set_project_pinned(project.id, true).unwrap();
+        assert!(store.list_projects().unwrap()[0].pinned);
+        assert!(std::path::Path::new(&project.path).is_dir());
+        store.remove_project(project.id).unwrap();
+        assert!(store.list_projects().unwrap().is_empty());
+        assert_eq!(store.selected_project_id().unwrap(), None);
+        assert!(std::path::Path::new(&project.path).is_dir());
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}

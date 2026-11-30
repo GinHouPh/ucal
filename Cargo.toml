@@ -1,0 +1,4 @@
+[workspace]
+members = ["crates/ucal-core", "crates/ucal-app"]
+resolver = "2"
+
