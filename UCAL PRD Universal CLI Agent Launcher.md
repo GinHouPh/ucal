@@ -6,6 +6,8 @@ Nov 29, 2026 · @Demkhogin Haokip
 
 UCAL is a desktop app that launches and manages any number of CLI coding agents (Claude Code, Codex CLI, Gemini CLI, Aider, OpenCode and others) from one window, with one configuration, one session list and one place to see what every agent is doing.
 
+**Current repository state.** The repository currently contains an interactive, browser-based product prototype rather than a desktop implementation. The prototype demonstrates the intended workspace, navigation, session, agent, project, profile and live multi-agent views. All application state is held in memory, and launch, stop, broadcast and health-check actions are simulated. A desktop shell, terminal/PTY integration, persistent storage, real agent processes and automated tests do not yet exist in the repository.
+
 **The problem.** Each coding agent ships as its own CLI with its own install, login, config and terminal tab. Developers who use two or more end up with a pile of terminal windows, lose track of which agent is working in which repo, re-enter setup per tool and cannot compare results.
 
 **The vision.** One launcher that treats every CLI agent as a plug-in: pick a project, pick an agent (or several), and work. UCAL wraps the real, unmodified CLIs, so users keep each agent's full features and get a shared layer for launching, sessions, status and settings on top.
@@ -104,12 +106,18 @@ UCAL is a thin shell around real terminals: it starts each agent as an unmodifie
 
 The UI never talks to an agent directly; the session manager owns every PTY (ConPTY on Windows), so one crashed agent cannot take down another.
 
-**Proposed stack (to confirm in the prototype)**
+**Production stack decision**
 
-- Core in Rust, for PTY handling, a small memory footprint and safe concurrency.
-- Desktop shell in Tauri (smaller footprint) or Electron (more mature), with xterm.js for terminal rendering.
-- Local storage in SQLite or plain files for layouts and history; secrets only in the OS keychain.
-- Agent adapters as declarative config files, with an optional script for status parsing.
+UCAL must be implemented as a native Rust application. The user-facing UI, application services, session manager, configuration, persistence, terminal integration and agent adapters are written in Rust. Electron and JavaScript/TypeScript application code are not permitted.
+
+- **Native UI:** evaluate `egui/eframe` or `iced` as the primary Rust UI toolkit. The chosen toolkit must support Unicode, keyboard navigation, native menus, desktop notifications and a sufficiently flexible terminal widget or custom terminal surface.
+- **Terminal implementation:** use a Rust PTY library such as `portable-pty`, with ConPTY on Windows and Unix PTY APIs on macOS/Linux.
+- **Terminal emulation:** use a Rust terminal emulator/parser such as `alacritty_terminal`, or a maintained equivalent, so ANSI, UTF-8, alternate screen, cursor state and resize behavior remain native Rust responsibilities.
+- **Concurrency:** use Tokio or a comparable Rust async runtime for process supervision, PTY I/O and UI-to-core communication.
+- **Local storage:** use SQLite through `sqlx` or `rusqlite`, and keyring integration through `keyring-rs` for secrets. SQLite and system keychain implementations may contain platform-native code or native libraries, but UCAL application code and data logic remain Rust.
+- **Agent adapters:** TOML/YAML agent definitions mapped to typed Rust structures. Optional status parsers are Rust modules or safe declarative rules, not shell/Python plugins in the MVP.
+- **Native platform integration:** use ConPTY and Windows APIs on Windows, Unix APIs on macOS/Linux, and OS notification/keychain integration through Rust crates or thin platform bindings.
+- **Distribution:** Cargo workspace crates, platform-native installers, signed binaries, and cross-platform CI. This is a Rust application; "pure Rust" means no JavaScript/TypeScript UI or Electron runtime, not an impossible prohibition on RustOS bindings or cryptography/compression/platform libraries.
 
 **Illustrative agent adapter**
 
@@ -121,6 +129,249 @@ args = []
 version_check = "claude --version"
 profile = "default"
 ```
+
+## 7A. Current prototype implementation
+
+The current implementation is `ucal_full_interactive_prototype_v3.html`, a self-contained HTML/CSS/JavaScript prototype.
+
+### Implemented in the prototype
+
+- **Workspace shell:** top navigation, collapsible sidebar, project navigation and page routing.
+- **Overview dashboard:** workspace and project summaries, active-session cards, quick launch, broadcast input, recent activity and selected-session focus.
+- **Session management:** searchable and filterable session registry with agent, project, status, branch and duration fields.
+- **Live session workspace:** project selector, split/stacked/2-up/2×2/3×2/focus layouts, session tiles and maximize/back-to-grid controls.
+- **Agent library:** configured agent cards, detection state, versions, enable/disable controls and add/edit/configure flows.
+- **Projects:** add/edit/pin project workspaces and project-level session counts.
+- **Profiles:** create/edit/read-only/worktree-profile concepts and profile selection.
+- **Settings:** restore, notification, sound, close-confirmation, worktree-warning, telemetry and theme preferences.
+- **Prototype interactions:** adding sessions/projects/agents/profiles, stopping/restarting sessions, filtering activity and exporting a JSON activity snapshot.
+
+### Prototype data and execution model
+
+The prototype uses a module-level `state` object for projects, agents, sessions, activities, profiles and settings. Pages are regenerated from that state and user interactions update DOM and state in the browser. Data is lost on refresh because no storage adapter is connected.
+
+The prototype intentionally simulates operations:
+
+- A launch creates a JavaScript session record; it does not execute a CLI or create a PTY.
+- Status values and progress are seeded or changed locally; process output is not monitored.
+- Version checks, session restoration, stop/restart operations and broadcast delivery do not call local executables or external services.
+- Settings, layouts and session history are not persisted.
+- The prototype uses the user's browser font-loading and export APIs, but no agent credentials or terminal content is handled.
+
+### Prototype-to-product implications
+
+The prototype validates that a terminal-first information architecture can fit a multi-session desktop workspace. It also identifies the product surfaces that need implementation:
+
+1. Replace the in-memory state and rerender flow with a session manager and durable repository.
+2. Add a real desktop shell and one PTY session per agent process.
+3. Feed process, status and notification state into the existing project/session model.
+4. Implement real project directory, branch/worktree and profile launch behavior.
+5. Connect agent detection and version checks to local executables.
+6. Add persistence for layout, projects, profiles, sessions and event history.
+7. Preserve terminal fidelity by rendering an actual terminal, rather than static session summaries.
+
+## 7B. Rust implementation boundaries and first vertical slice
+
+The first implementation is a Rust workspace with small, independently testable crates. A likely crate layout is:
+
+- `ucal-app`: native window, application lifecycle, navigation and global keyboard handling.
+- `ucal-ui`: the overview, session registry, live layout and launch UI.
+- `ucal-core`: typed application state, commands, events and session/project/profile models.
+- `ucal-pty`: PTY spawning, read/write/resize and platform-specific process supervision.
+- `ucal-terminal`: terminal parser, screen model and Rust-native rendering adapter.
+- `ucal-agents`: agent registry, executable detection and profile-to-process configuration.
+- `ucal-store`: SQLite migrations and repositories for projects, sessions and layout state.
+- `ucal-platform`: notifications, OS keychain integration and platform-specific launch behavior.
+
+The UI calls `ucal-core` only; `ucal-core` owns commands and events for session operations. It must not embed terminal bytes or agent output in UI markup. The PTY, terminal and session services report typed lifecycle events so one failed process cannot terminate the application or another session.
+
+### MVP vertical slice
+
+The first milestone is complete only when a user can perform this flow with real processes:
+
+1. Add or select a local project folder.
+2. Select one detected agent and launch it in that directory.
+3. Display the agent's real TUI in a Rust terminal surface.
+4. Read, write and resize one isolated PTY session.
+5. Record running/exited state and basic idle/waiting signals.
+6. Stop and restart the session.
+7. Persist the project, session metadata and layout, then restore it after app restart.
+8. Demonstrate crash-isolated process handling in the first Windows and Unix integration tests.
+
+The base MVP does not require worktree isolation: it is an explicit, persisted opt-in that is off by default. Broadcast prompts, an account, transcript search, usage reporting and a plugin API remain outside the initial milestone. It should include F1–F5 before those P1/P2 features.
+
+### Rust MVP acceptance criteria
+
+- No JavaScript/TypeScript application runtime or Electron process is shipped.
+- The agent process is an unmodified child process with stdin/stdout/stderr connected through a PTY.
+- Windows uses ConPTY or a supported Rust binding; Unix platforms use native PTY APIs.
+- One session process or terminal task failure does not crash or block the application session loop.
+- PTY output preserves ANSI/Unicode/mouse/bracketed-paste behavior for the supported terminal emulator.
+- Session and layout changes are transactional and durable, with restoration on normal startup and after crash/recovery.
+- Unit tests cover model transitions and adapters; platform integration tests cover spawn, output, input, resize and exit; UI snapshot tests cover the major launch and session views.
+- GitHub Actions or equivalent CI runs formatter, Clippy, test suites and platform builds on Windows, macOS and Linux. Windows is a release-blocking target from the first milestone.
+
+### Current Rust multi-session milestone
+
+The current implementation has progressed beyond the single-slot prototype. A Rust `SessionManager` owns multiple independently keyed PTY sessions, polls bounded output for each session, routes input only to the selected session, tracks exit/stop state and persists launch metadata to a local JSON session list.
+
+This metadata supports displaying previously launched commands after restart; it does **not** reattach or relaunch live processes automatically. The MVP's durable session restore remains a later implementation step.
+
+### Current Rust terminal emulator milestone
+
+The current terminal view is backed by the maintained Rust `vt100` parser, not a raw text buffer. `vt100` maintains a screen grid and processes ANSI escape sequences, UTF-8 output, cursor movement, screen updates and resize state independently for each PTY session. The egui surface renders the current screen cells with basic indexed/RGB foreground and background colors, bold/italic/underline attributes and a cursor highlight.
+
+The native view propagates its estimated grid size back to the selected PTY session on resize. Isolation tests confirm that resizing or stopping one session does not alter another.
+
+Delivered subset:
+
+- ANSI screen and cursor sequences supported by `vt100`
+- UTF-8 and wide text representation
+- Current-screen grid, alternate screen and scrollback state maintained by `vt100`
+- Basic egui cell rendering for text and terminal colors
+- Per-session terminal screen state and PTY resize propagation
+- Click-to-focus keyboard routing to one active PTY only; focus clears when clicking elsewhere or leaving Live
+- Normal/application cursor arrow sequences, Home/End, Insert/Delete, Page Up/Down, F1-F12, Tab/Shift+Tab, Enter, Escape and Backspace
+- Xterm modifier parameters for supported navigation/function keys, Ctrl+A-Z and common Ctrl+punctuation control bytes; printable text is sent as UTF-8, and Alt+printable text is ESC-prefixed
+- The Copy focused screen button or Ctrl/Cmd+Shift+C copies the focused terminal's visible screen text; Ctrl/Cmd+V paste is sent directly, wrapped in bracketed-paste delimiters when that session's parser reports DEC mode 2004 active
+- Mouse reports are sent only to the explicitly focused, visible, active terminal. `vt100`-reported DEC modes 9 (press), 1000 (press/release), 1002 (button motion) and 1003 (any motion) are honored; default, UTF-8 (1005) and SGR (1006) encodings are supported.
+- Primary/middle/secondary button events, mode-appropriate motion, and vertical wheel steps are encoded with modifier bits and one-based terminal cell coordinates. When reporting is disabled—or enabled on an unfocused surface—egui retains normal text selection and scrolling. A focused reporting terminal routes its mouse events to its own PTY only.
+
+Not yet implemented or claimed:
+
+- Full alacritty-level terminal fidelity or a separate Rust terminal renderer beyond `vt100`
+- Extended mouse buttons, horizontal wheel reporting, and exact platform/font-derived cell metrics; pointer-to-cell mapping currently uses the renderer's estimated 8×16 logical-pixel cell size
+- Text selection/copying a selected range; copy currently copies the visible screen
+- IME, accessibility, extended function keys beyond F12, every terminal-specific key convention, and complete keyboard escape translation
+
+Keyboard and mouse input are accepted only while a terminal surface is explicitly focused and the app is on Live; egui text fields retain their own input. Focus must belong to a current Running, Idle or Waiting session, so saved/interrupted, exited and error sessions never receive terminal input. On native egui-winit, Ctrl+C is delivered as an interrupt and Ctrl/Cmd+Shift+C copies the screen; the explicit copy button is also available. The parser's application-cursor, bracketed-paste and mouse-protocol modes are read per session; unsupported modes are not inferred.
+- Durable terminal snapshots/recovery and live-process reattachment
+
+### Current Rust SQLite persistence milestone
+
+Durable application state is stored in a bundled-SQLite database under the UCAL local application data directory. A migration creates:
+
+- `sessions` records containing project directory, command, structured arguments, status, terminal rows/columns and selected state
+- `profiles` records containing a name, configured agent ID, structured extra arguments and optional validated project path
+- `app_state` containing selected project, session and profile identifiers, Live layout, light/dark theme, in-app notice preference and startup-restore preference
+
+Startup recovery:
+
+- Reads the stored session and layout listings
+- Marks previously running or errored sessions as interrupted
+- By default, restores the selected project, selected session metadata and Live layout; the selected session remains an interrupted record until the user explicitly relaunches it
+- When startup restore is disabled, opens with the current directory, default Live layout and no selected project/session; session history remains available and prior PTYs are still marked interrupted
+- Shows an explicit Relaunch action for interrupted, exited or errored metadata
+- Does not relaunch or reattach a live process without user action
+- Clears stale selected-session references when the corresponding record is missing and reports a stale selected-project record before clearing it
+- Surfaces SQLite open, migration, query and update errors in the native UI rather than silently resetting state
+
+Tests cover SQLite round trips for settings, persisted layout and project/session selection across restart, schema migration, stale selection recovery and startup interruption recovery. Terminal transcript snapshots are not yet durable; SQLite currently stores terminal dimensions and metadata only.
+
+### Current Rust agent registry milestone
+
+The launch flow uses a typed TOML agent registry loaded from a user-editable `ucal/agents.toml` file in the platform application data/config directory.
+
+Each registry entry defines:
+
+- Stable agent id
+- Display name
+- Executable name or path
+- Structured argument array
+- Optional version-check argument array
+
+The native UI lists configured agents with available/not-found executable status, selects an agent instead of accepting a free-form command, shows the registry file path and reload action, and displays TOML validation, missing executable and project-directory errors visibly.
+
+Launch preparation validates the project directory and executable, then passes the configured argv directly to `CommandBuilder` through portable-pty. It does not interpolate, concatenate or parse a shell command. Optional version-check arguments are registry metadata for later health checks and are not shell-invoked by the MVP launch flow.
+
+The first implementation excludes agent plugins, environment overrides in shared agent TOML and team-shared secret management. Profile-specific environment values are supported through the OS keychain, as described below; secrets are never written to TOML or SQLite. Claude Code, Codex, Gemini, Aider and OpenCode may be seeded as sample registry entries, but availability depends on the user's local executable.
+
+### Current Rust project-selection milestone
+
+The native launch flow accepts a real project directory selected by a Rust/native folder dialog or entered directly in the project field. `rfd` supplies the platform folder picker; UCAL only updates its selected directory after a valid directory is returned. Cancelling the dialog leaves the prior selection unchanged.
+
+Project paths are validated before launch and persisted in SQLite with pinned and last-used state. Recent/pinned project entries are shown in the native UI and can be selected or pinned. Launching from a project updates its recent-use state.
+
+Delivered behavior:
+
+- Native folder browsing on supported desktop platforms
+- Existing-directory validation before launch
+- SQLite project round trips and pinned/recent ordering
+- Selected project restoration from SQLite
+- Visible invalid/missing/cancellation-safe errors
+- Project directory used as the PTY working directory
+
+This slice does not yet provide a full project browser, Git repository discovery beyond worktree launch validation, or SSH/remotes.
+
+### Current Rust Git worktree isolation milestone
+
+Settings provides a persisted **Git worktree isolation** opt-in, disabled by default. When enabled, each new session validates that its selected project is inside a Git repository, then creates a uniquely named `ucal/session/<id>` branch and a linked worktree under UCAL's application-data `worktrees` directory. The installed Git executable is required; UCAL invokes it directly through Rust with structured arguments (`git -C … worktree add …`), never through a shell. The worktree starts from `HEAD`; uncommitted changes in the shared project are not copied.
+
+Session metadata retains the original project path for project association and separately persists the worktree path, branch and selected-project subdirectory in SQLite. The PTY working directory is the corresponding directory inside the worktree. Live and saved-session views show the actual worktree branch and path. Relaunch validates that a saved worktree still exists and is on its recorded branch; it refuses to fall back to the shared folder. Turning the preference off affects new sessions only and does not detach existing sessions from their worktrees.
+
+Git validation, branch creation or worktree setup failures are shown as launch errors before an agent process is started; there is no shared-folder fallback. Setup failures do not silently convert the session to a non-isolated launch.
+
+UCAL does not remove a worktree when a session exits or its history/project record is forgotten. Safe in-app cleanup is deferred until UCAL can detect and preserve all uncommitted and untracked work; users may inspect and manage retained worktrees with Git themselves. Tests cover Git repository validation and real worktree creation, argv/path boundaries, SQLite round trips, launch working-directory selection, and missing/failed-worktree no-fallback behavior.
+
+### Current Rust session-status milestone
+
+Each live session tracks its own process lifecycle and monotonic last-output time. A process is `Running` until it has produced no output for five seconds, then becomes `Idle`; subsequent output returns it to `Running`. A stopped or completed process becomes `Exited` with its exit code, and PTY polling failures become `Error`. These transient runtime states are not persisted as if a process could be reattached.
+
+Agent TOML may optionally define `waiting_for_input = ["literal text"]`. UCAL marks a session as waiting only when one of that agent's configured literal strings is found in the PTY output; sending input clears the waiting state. No patterns are seeded for the sample agents, and there is no heuristic classification for arbitrary CLIs.
+
+The native UI displays each live status and, when enabled in Settings, keeps up to eight recent waiting/exit notices in an in-app activity list. Waiting-pattern matching is literal output matching and does not normalize ANSI control sequences, so colored or otherwise transformed prompts may not match. Idle timing and last-output timestamps are in-memory only; cross-restart process status and notification history are not restored.
+
+### Current Rust desktop-notification slice
+
+The app can send native waiting-for-input and exited notifications through `notify-rust`. Desktop notifications are disabled by default and have a separate SQLite-persisted preference from the in-app activity notices. A transition tracker deduplicates notifications per live session; repeated state events do not produce duplicate notifications, while a later transition back into Waiting can notify again. In-app notices continue independently as the fallback when the OS notification service is unavailable.
+
+The notification title identifies the transition, and its body contains only the configured agent display name (or a generated session label) and the project folder's final name. Terminal output, prompts, executable paths, command arguments, and secrets are not included. Notification-click focus is not implemented: UCAL does not register action callbacks because click delivery is not consistently reliable across the supported native backends.
+
+`notify-rust` uses its pure-Rust `zbus` backend by default on Linux/BSD, requiring a session D-Bus service with an XDG-compatible notification daemon at runtime but no `libdbus` development headers to build. macOS uses the platform notification API through `mac-notification-sys`; Windows uses WinRT through `tauri-winrt-notification`. CI's Windows/Linux/macOS matrix compiles these platform backends and tests payload construction, preference gating, and transition deduplication; it does not require a live desktop notification service. The app and UI remain Rust-native.
+
+### Current Rust overview and live-workspace UI milestone
+
+The native Rust UI now has separate **Overview** and **Live workspace** pages, reachable from the sidebar and page header. Overview summarizes actual configured projects and agents, live PTY session counts and waiting sessions; it lists current-project sessions, recent in-app lifecycle events and the existing project/agent launch controls. Selecting a session opens it in Live.
+
+Live shows the real in-process session list and terminal snapshots, supports project filtering, session selection and focus, side-by-side or stacked two-session splits, and 2×2 or 3×2 layouts. Layouts render only existing sessions, prioritize the selected session, and resize each PTY to its visible surface. Single-session input and stop controls operate on the selected live session. The chosen layout and selected project/session metadata persist in SQLite; the project filter remains transient. The layout selector remains in Live. After restart the selected session is shown as saved/interrupted metadata with an explicit relaunch action; no prior PTY is represented as attached or live. Settings can disable this startup restoration without deleting the saved session history.
+
+The Live workspace also provides a broadcast prompt. Recipients start unselected and must be explicitly checked from the current in-memory PTY sessions; exited/error sessions cannot newly be selected, and stored/interrupted records are never treated as live. Before sending, the UI shows the selected recipient count and command/status list. It sends the prompt bytes plus a carriage return directly to each selected PTY as terminal input, without shell parsing or adding unselected sessions. Each write is reported by session; sessions that exited after selection and individual PTY write errors appear as failures, including when some other recipients received the prompt. Recipient selection and broadcast history are transient and are not persisted.
+
+This is a functional parity slice, not a full port of the HTML prototype. The prototype's simulated summaries, branch/task/progress metadata, drag-to-split/maximize interactions, multi-page session manager, and desktop-notification concepts are not represented as working features. The current app uses real process/status data where available and does not fabricate those demo values.
+
+### Current Rust Sessions, Agents and Profiles views
+
+The native navigation now includes dedicated **All sessions** and **Agent registry** views. Sessions combines live in-process sessions with stored session records that do not represent a currently attached process. Search is case-insensitive over only the model's real command, argument, project-path and status fields; filters cover active, waiting, exited, error and interrupted states, plus project path. Live rows can be focused, stopped or relaunched when exited; stored rows offer an explicit relaunch only. Selecting a stored row never implies process reattachment.
+
+The Agents view lists entries parsed from the user TOML registry, including configured ID/name, executable, structured arguments, optional version-check configuration, waiting patterns and current health state. A background checker displays **Checking**, **Missing executable**, **Available** (when no version check is configured), **Version**, or **Error** states. Reloading the registry starts a new check generation so stale results cannot overwrite current state.
+
+`version_check` remains an optional TOML argv array, e.g. `version_check = ["--version"]`; existing array configurations remain valid, and omitting the field remains valid. UCAL runs the configured executable directly with those structured arguments, never through a shell. Each check has a five-second timeout and runs off the UI thread. The checker clears the child environment except for `PATH` and required Windows system/temp variables, discards stderr, caps captured stdout at 4 KiB, and displays only an optional-`v` numeric dotted version token of at most 64 characters. Timeout, spawn, exit-code, oversized-output and unrecognized-version failures become safe fixed error messages; raw process output and version-check arguments are not rendered. Registry configuration remains user-managed TOML rather than an in-app editor.
+
+The checker does not verify authentication, network access, model availability or agent health beyond executable presence and the optional version command. Session filtering cannot use agent display names, task summaries, branches or elapsed duration because those fields are not currently present in the real session model.
+
+The native **Profiles** page provides SQLite-backed create, select, update and delete for launch presets. A profile stores only its display name, configured agent ID, structured extra argv items, an optional existing project folder already added to UCAL Projects, and environment-variable names paired with opaque OS-keychain identifiers. It never stores environment values. Names and project paths are validated; agent bindings must resolve in the current TOML registry when saving and launching. Selecting a profile is persisted independently of workspace restore and routes back to Overview, where launch preparation uses the profile's agent, appends extra arguments as argv elements without shell parsing, and resolves all required environment values before creating the PTY. A profile's project overrides the project selected in Overview; otherwise the current project is used. Profile IDs are recorded as non-sensitive session metadata so stored-session relaunches resolve the same profile or fail clearly if it has been deleted; they never reattach an old PTY.
+
+Environment values are entered into masked, write-only fields and saved through the Rust `keyring` crate to macOS Keychain, Windows Credential Manager, or Linux Secret Service (via zbus). The account namespace includes the owning profile ID; deleting or updating a profile only cleans the keychain identifiers listed as owned by that profile. Removed or replaced identifiers are tracked in SQLite until cleanup succeeds. Missing entries, unavailable keychains, or pending cleanup block launch rather than silently omitting configured variables. Values are resolved just-in-time, held in zeroizing buffers, and injected only into the child process environment; they are excluded from argv, SQLite, TOML, profile summaries, UCAL logs, and notifications. Existing profiles migrate with no environment variables. A launched CLI can still print its own environment to terminal output; UCAL cannot prevent arbitrary child output, so only use trusted agents.
+
+Profile arguments remain explicitly **non-secret only**; the UI warns not to enter credentials or tokens there. Agent TOML remains shared, user-managed configuration and has no environment-value field. Keychain access is injectable for deterministic tests; CI compiles the native backends on Windows, macOS and Linux, while runtime keychain availability is supplied by the user's OS (Linux requires an unlocked Secret Service implementation).
+
+### Current Rust Projects page
+
+The native navigation includes a Projects page backed by SQLite project records. It shows each real local folder path, pinned/recent state, current selection, and a session count calculated from live and stored session metadata without double-counting records linked to a live process. When startup restoration is enabled, the selected SQLite project is restored independently of process reattachment; selecting a project updates the working directory used by the Overview launch flow.
+
+Users can browse/add a validated folder, select it, pin or unpin its record, or confirm forgetting the record. Forgetting removes only the UCAL database entry and clears it as the selected project when applicable; it never deletes or modifies files in that folder. Missing folders are identified and cannot be selected until browsed again. Project records do not infer Git metadata. Worktree branch and path information is shown only for sessions that actually have persisted worktree metadata.
+
+### Current Rust Settings page
+
+The native Settings page exposes only persisted preferences with implemented behavior:
+
+- **Theme:** Light or Dark, applied immediately and saved in SQLite.
+- **In-app notices:** enables/disables waiting, stop and exit notices in the in-app activity list; disabling clears currently visible notices.
+- **Desktop notifications:** disabled by default; when enabled, sends native waiting and exit notifications and saves the preference in SQLite. Notification content is limited to the agent/session label and project folder name. If the OS service fails, the error is surfaced and in-app notices remain available when enabled.
+- **Restore last project/session/layout:** enabled by default; toggling it is saved immediately and changes the next startup. When disabled, the next startup does not select the previous project/session or restore the Live layout. Session history is retained, and old processes are still marked interrupted rather than reattached.
+- **Git worktree isolation:** disabled by default; when enabled, new launches use a per-session worktree. Failed Git validation/setup blocks launch without falling back to the shared project. Existing session worktrees remain in use after toggling the setting off.
+
+Sound, telemetry, separate shared-folder conflict warnings, close confirmation, safe worktree cleanup, and notification history remain unimplemented and are not exposed as controls.
 
 ## 8. UX concepts
 
@@ -153,7 +404,11 @@ UCAL ships in four phases, and each phase starts only after the gate before it i
 
 &#91;embedded content: UCAL roadmap · 4 phases, 3 gates\]
 
-The MVP (phase 1) covers requirements F1 to F5; phase 2 adds F6 to F11 and phase 3 adds F12 to F15 (section 5).
+The first validated milestone is complete: the repository has an interactive UI prototype covering the major product surfaces and navigation. The prototype is not yet the phase 1 MVP because it has no real process, terminal or persistence layer.
+
+The MVP (phase 1) therefore covers requirements F1 to F5 and must replace the prototype's simulated behavior with a Rust implementation. Its first vertical slice is: native Rust shell; typed project, agent and session models; one real PTY process; Rust terminal rendering; SQLite-backed session/layout metadata; and crash/restart coverage.
+
+The MVP gate is a real end-to-end launch from project selection through persisted session restoration on at least Windows and Unix. Phase 2 adds F6 to F11 and phase 3 adds F12 to F15 (section 5). Implementation work should proceed crate-by-crate behind integration tests rather than as a rewrite of the HTML prototype.
 
 ## 11. Risks and mitigations
 
@@ -168,8 +423,21 @@ The biggest risk is that agent CLIs change faster than UCAL can track them.
 | Credential handling mistakes | Leaked API keys | OS keychain only, no secrets in config or logs, security review before release |
 | Parallel agents corrupt the same repo | Lost work | Optional git worktree per session; warn when two agents share a folder |
 | Terms of service of agent vendors | Blocked usage | Launch unmodified official CLIs only; never proxy or reuse credentials outside the CLI |
+| Rust UI/terminal crates do not meet terminal fidelity or platform-quality requirements | Poor TUI rendering or unreliable native behavior | Prove the rendering stack with a Windows-first spike, automate known-agent escape-sequence and resize tests, and retain the freedom to build a focused Rust terminal widget if existing crates are insufficient |
+| Native Rust UI toolkit lacks expected desktop features | Inconsistent menus, notifications or accessibility | Choose after a short UI/terminal spike; use platform bindings or narrowly scoped native adapters, not a web runtime |
 
 ## 12. Open questions and assumptions
+
+**Current prototype decisions**
+
+- The prototype establishes a browser-only interaction reference, not the production implementation.
+- Production implementation is native Rust, with no Electron or JavaScript/TypeScript UI.
+- Rust application code may use platform-native libraries and APIs for OS services and PTY behavior, but UCAL itself remains Rust-built and Rust-driven.
+- The Rust UI toolkit will be selected through a terminal-fidelity and desktop-feature spike before application implementation begins.
+- The first screen uses workspace overview and project/session navigation, with live sessions as a dedicated full-workspace view.
+- The prototype treats agent launch and status as visible product concepts only; no terminal fidelity or process isolation has been proven.
+- The prototype uses three projects, five agent definitions and four sessions as demo data and does not infer live machine state.
+- Broadcast, maximize/focus, stop/restart and export are simulated interactions and must be designed for real processes before being considered complete.
 
 **Assumptions in this draft**
 
@@ -181,7 +449,9 @@ The biggest risk is that agent CLIs change faster than UCAL can track them.
 **Open questions**
 
 - [ ] Open source, commercial, or both (open core)?
-- [ ] Desktop framework: Tauri (Rust) or Electron? A Rust core would also let UCAL reuse parts of a Rust-based agent.
+- [ ] Which Rust UI toolkit: `egui/eframe`, `iced`, or a more purpose-built native shell?
+- [ ] Which terminal emulator/parser crate best balances terminal fidelity, maintenance and Rust UI integration?
+- [ ] Should SQLite use `rusqlite` or `sqlx` for the first release?
 - [ ] Should UCAL ever offer its own lightweight agent, or stay a pure launcher?
 - [ ] Is remote or SSH session support needed in v1?
 - [ ] Which platform comes first for the MVP, if not all three?
