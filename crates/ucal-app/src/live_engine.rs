@@ -41,6 +41,8 @@ pub struct LiveEngine {
     export_path: std::path::PathBuf,
     /// Notices produced by status transitions, drained by `tick`.
     pending_notices: Vec<Notice>,
+    /// Scroll position per session view id (`0` is the live screen).
+    scroll: HashMap<String, usize>,
     /// Which declared variables the keychain currently holds. Reading the
     /// keychain every frame would be wasteful and would nag the OS, so it is
     /// refreshed when profiles change and after a write.
@@ -123,6 +125,7 @@ impl LiveEngine {
             registry_path,
             export_path: std::path::PathBuf::from("ucal-activity.json"),
             pending_notices: Vec::new(),
+            scroll: HashMap::new(),
             secret_presence: HashMap::new(),
             toasts: std::sync::Arc::new(crate::toasts::SystemToasts),
             keychain: std::sync::Arc::new(crate::profile_secrets::OsKeychainProfileSecretStore),
@@ -559,12 +562,19 @@ impl LiveEngine {
     /// Re-reads every live session's screen. Cheap enough to run per tick:
     /// one `vt100` screen copy per session.
     fn sync_terminals(&mut self) {
-        for session in &self.sessions {
-            let Some(snapshot) = self.manager.terminal_snapshot(session.core_id) else {
-                continue;
-            };
+        for index in 0..self.sessions.len() {
+            let view = self.sessions[index].view.id.clone();
+            let core_id = self.sessions[index].core_id;
+            self.sync_terminal(&view, core_id);
+        }
+    }
+
+    /// Re-projects one tile at its current scroll position.
+    fn sync_terminal(&mut self, view_id: &str, core_id: u64) {
+        let offset = self.scroll.get(view_id).copied().unwrap_or(0);
+        if let Some(snapshot) = self.manager.terminal_snapshot_at(core_id, offset) {
             self.terminals
-                .insert(session.view.id.clone(), grid_from(&snapshot));
+                .insert(view_id.to_string(), grid_from(&snapshot));
         }
     }
 
@@ -935,6 +945,39 @@ impl Engine for LiveEngine {
         }
     }
 
+    fn scroll_terminal(&mut self, session: &str, delta: i32) -> bool {
+        let Some(core_id) = self.core_id(session) else {
+            return false;
+        };
+        // Ask the parser for the history it actually has, so a scroll past the
+        // end is a no-op instead of a stale offset.
+        let Some(maximum) = self
+            .manager
+            .terminal_snapshot_at(core_id, usize::MAX)
+            .map(|snapshot| snapshot.scrollback_max)
+        else {
+            return false;
+        };
+        let current = self.scroll.get(session).copied().unwrap_or(0);
+        let next = if delta >= 0 {
+            current.saturating_add(delta as usize).min(maximum)
+        } else {
+            current.saturating_sub(delta.unsigned_abs() as usize)
+        };
+        if next == current {
+            return false;
+        }
+        if next == 0 {
+            self.scroll.remove(session);
+        } else {
+            self.scroll.insert(session.to_string(), next);
+        }
+        // The projection is what the tile paints, so re-read it now: a scroll
+        // must not wait for the next chunk of PTY output.
+        self.sync_terminal(session, core_id);
+        true
+    }
+
     fn resize_terminal(&mut self, session: &str, rows: u16, cols: u16) -> bool {
         if rows == 0 || cols == 0 {
             return false;
@@ -953,10 +996,9 @@ impl Engine for LiveEngine {
             self.error = Some(error.to_string());
             return false;
         }
-        if let Some(snapshot) = self.manager.terminal_snapshot(core_id) {
-            self.terminals
-                .insert(session.to_string(), grid_from(&snapshot));
-        }
+        // Resizing keeps the tile where the user left it: history rows are
+        // re-wrapped by the parser, but the offset is unchanged.
+        self.sync_terminal(session, core_id);
         true
     }
 
@@ -973,6 +1015,12 @@ impl Engine for LiveEngine {
                 self.launch(&agent, &project, "", &label)
             }
             Command::WriteInput { session, bytes } => {
+                // A keystroke always means "show me the live screen" again.
+                if self.scroll.remove(&session).is_some() {
+                    if let Some(core_id) = self.core_id(&session) {
+                        self.sync_terminal(&session, core_id);
+                    }
+                }
                 let Some(core_id) = self.core_id(&session) else {
                     return Vec::new();
                 };
@@ -1781,6 +1829,8 @@ fn grid_from(snapshot: &TerminalSnapshot) -> TerminalGrid {
             }
         }
     }
+    grid.scroll = snapshot.scrollback;
+    grid.scroll_max = snapshot.scrollback_max;
     grid.set_cursor(snapshot.cursor_row, snapshot.cursor_col);
     grid.modes = TerminalModes {
         application_cursor: snapshot.application_cursor,
@@ -2396,6 +2446,82 @@ mod tests {
                 .contains("from-the-profile")),
             "profile arguments never reached the process: {}",
             screen(&engine, &id)
+        );
+    }
+
+    #[test]
+    fn output_can_be_scrolled_back_and_typing_returns_to_live() {
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None));
+        let project = engine.snapshot().projects[0].id.clone();
+        let launched = engine.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project,
+            profile: String::new(),
+            label: "history".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &launched[0] else {
+            panic!("expected a created session: {launched:?}");
+        };
+        let id = id.clone();
+
+        // Ask the shell for more lines than any tile can show.
+        let command = if cfg!(windows) {
+            "for /l %i in (1,1,60) do @echo line-%i\r"
+        } else {
+            "for i in $(seq 1 60); do echo line-$i; done\r"
+        };
+        engine.dispatch(Command::WriteInput {
+            session: id.clone(),
+            bytes: command.as_bytes().to_vec(),
+        });
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("line-60")),
+            "the shell never printed the wall of output: {}",
+            screen(&engine, &id)
+        );
+        let live = engine.snapshot().terminal(&id).cloned().unwrap();
+        assert_eq!(live.scroll, 0);
+        assert!(live.scroll_max > 0, "the parser kept history: {live:?}");
+
+        // Scrolling up shows older output and leaves the live view behind.
+        assert!(engine.scroll_terminal(&id, 6), "six lines up must move");
+        let back = engine.snapshot().terminal(&id).cloned().unwrap();
+        assert_eq!(back.scroll, 6);
+        assert!(
+            !back.row_text(back.rows - 1).contains("line-60"),
+            "the live line must be off screen: {}",
+            back.row_text(back.rows - 1)
+        );
+        assert!(
+            crate::terminal_input::screen_text(&back).contains("line-5"),
+            "history is visible: {}",
+            crate::terminal_input::screen_text(&back)
+        );
+
+        // Scrolling past the oldest line stops instead of drifting.
+        assert!(engine.scroll_terminal(&id, 100_000));
+        let oldest = engine.snapshot().terminal(&id).cloned().unwrap();
+        assert_eq!(oldest.scroll, oldest.scroll_max);
+        assert!(!engine.scroll_terminal(&id, 1), "already at the oldest row");
+
+        // Coming back down re-renders the live screen exactly.
+        assert!(engine.scroll_terminal(&id, -(oldest.scroll as i32)));
+        let live_again = engine.snapshot().terminal(&id).cloned().unwrap();
+        assert_eq!(live_again.scroll, 0);
+        assert!(crate::terminal_input::screen_text(&live_again).contains("line-60"));
+
+        // Typing means "show me the live screen", like any terminal.
+        assert!(engine.scroll_terminal(&id, 4));
+        assert_eq!(engine.snapshot().terminal(&id).unwrap().scroll, 4);
+        engine.dispatch(Command::WriteInput {
+            session: id.clone(),
+            bytes: b"\r".to_vec(),
+        });
+        assert_eq!(
+            engine.snapshot().terminal(&id).map(|grid| grid.scroll),
+            Some(0),
+            "a keystroke returns the tile to the live screen"
         );
     }
 

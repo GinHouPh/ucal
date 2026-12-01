@@ -542,6 +542,11 @@ fn validate_profile_args(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// A non-zero terminal dimension, which is what `vt100` 0.18 requires.
+fn dimension(value: u16) -> std::num::NonZeroU16 {
+    std::num::NonZeroU16::new(value.max(1)).expect("max(1) is never zero")
+}
+
 pub fn validate_profile_definition(profile: &ProfileDefinition) -> Result<ProfileDefinition> {
     let name = profile.name.trim();
     if name.is_empty() {
@@ -1875,6 +1880,10 @@ pub enum TerminalMouseEncoding {
 pub struct TerminalSnapshot {
     pub rows: u16,
     pub cols: u16,
+    /// How far above the live screen this snapshot was taken.
+    pub scrollback: usize,
+    /// The oldest row available: 0 means the history fits in nothing yet.
+    pub scrollback_max: usize,
     pub cursor_row: u16,
     pub cursor_col: u16,
     pub application_cursor: bool,
@@ -1933,7 +1942,7 @@ impl SessionManager {
                 metadata,
                 pty,
                 status: SessionStatusTracker::new(waiting_patterns, Instant::now()),
-                terminal: vt100::Parser::new(24, 100, 1000),
+                terminal: vt100::Parser::new(dimension(24), dimension(100), 1_000),
             },
         );
         Ok(id)
@@ -2006,14 +2015,32 @@ impl SessionManager {
             .sessions
             .get_mut(&session_id)
             .context("unknown session")?;
-        session.terminal.set_size(rows, cols);
+        session.terminal.set_size(dimension(rows), dimension(cols));
         session.pty.resize(rows, cols)
     }
 
-    pub fn terminal_snapshot(&self, session_id: u64) -> Option<TerminalSnapshot> {
-        let session = self.sessions.get(&session_id)?;
+    /// The live screen.
+    pub fn terminal_snapshot(&mut self, session_id: u64) -> Option<TerminalSnapshot> {
+        self.terminal_snapshot_at(session_id, 0)
+    }
+
+    /// The screen as it looked `scrollback` lines ago, clamped to the history
+    /// that exists. The parser keeps 1000 lines, so this is bounded by that.
+    pub fn terminal_snapshot_at(
+        &mut self,
+        session_id: u64,
+        scrollback: usize,
+    ) -> Option<TerminalSnapshot> {
+        let session = self.sessions.get_mut(&session_id)?;
+        let maximum = session.terminal.screen().scrollback_len();
+        session
+            .terminal
+            .screen_mut()
+            .set_scrollback(scrollback.min(maximum));
+        let applied = session.terminal.screen().scrollback();
         let screen = session.terminal.screen();
         let (rows, cols) = screen.size();
+        let (rows, cols) = (rows.get(), cols.get());
         let (cursor_row, cursor_col) = screen.cursor_position();
         let mut cells = Vec::with_capacity(rows as usize);
         for row in 0..rows {
@@ -2028,7 +2055,9 @@ impl SessionManager {
                     None => (None, None),
                 };
                 row_cells.push(TerminalCell {
-                    text: cell.map(|value| value.contents()).unwrap_or_default(),
+                    text: cell
+                        .map(|value| value.contents().to_string())
+                        .unwrap_or_default(),
                     foreground,
                     background,
                     bold: cell.is_some_and(|value| value.bold()),
@@ -2041,6 +2070,8 @@ impl SessionManager {
         Some(TerminalSnapshot {
             rows,
             cols,
+            scrollback: applied,
+            scrollback_max: maximum,
             cursor_row,
             cursor_col,
             application_cursor: screen.application_cursor(),
@@ -2660,7 +2691,7 @@ mod tests {
 
     #[test]
     fn terminal_parser_handles_ansi_utf8_cursor_and_resize() {
-        let mut parser = vt100::Parser::new(4, 20, 100);
+        let mut parser = vt100::Parser::new(dimension(4), dimension(20), 100);
         parser.process(b"Hello \x1b[31mworld\x1b[0m\n");
         parser.process("日本".as_bytes());
         parser.process(b"\x1b[2;5HOK");
@@ -2670,8 +2701,8 @@ mod tests {
         assert!(parser.screen().contents().contains("日本"));
         assert_eq!(parser.screen().cursor_position(), (1, 6));
 
-        parser.set_size(8, 40);
-        assert_eq!(parser.screen().size(), (8, 40));
+        parser.set_size(dimension(8), dimension(40));
+        assert_eq!(parser.screen().size(), (dimension(8), dimension(40)));
 
         parser.process(b"\x1b[?1h\x1b[?2004h");
         assert!(parser.screen().application_cursor());
@@ -2698,6 +2729,36 @@ mod tests {
             parser.screen().mouse_protocol_encoding(),
             vt100::MouseProtocolEncoding::Default
         );
+    }
+
+    #[test]
+    fn a_snapshot_can_be_taken_in_the_scrollback() {
+        let mut parser = vt100::Parser::new(dimension(4), dimension(20), 100);
+        for line in 1..=30 {
+            parser.process(format!("line-{line}\r\n").as_bytes());
+        }
+        // Live: the last lines, no offset.
+        parser.screen_mut().set_scrollback(0);
+        assert_eq!(parser.screen().scrollback(), 0);
+        let live = parser.screen().contents();
+        assert!(live.contains("line-30"), "{live}");
+
+        // History is reachable, and asking too far clamps instead of blanking.
+        parser.screen_mut().set_scrollback(5);
+        assert_eq!(parser.screen().scrollback(), 5);
+        let back = parser.screen().contents();
+        assert!(!back.contains("line-30"), "five lines back: {back}");
+        let maximum = parser.screen().scrollback_len();
+        assert!(maximum >= 5, "history available: {maximum}");
+        parser.screen_mut().set_scrollback(usize::MAX);
+        assert_eq!(
+            parser.screen().scrollback(),
+            maximum,
+            "clamped, not overflowed"
+        );
+        // ...and back to the live screen.
+        parser.screen_mut().set_scrollback(0);
+        assert_eq!(parser.screen().scrollback(), 0);
     }
 
     #[test]

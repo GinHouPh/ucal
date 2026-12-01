@@ -23,6 +23,10 @@ pub struct MouseActions {
     pub reports: Vec<Vec<u8>>,
     pub buttons_down: u8,
     pub wheel_remainder: f32,
+    /// Lines to scroll the local view. Only filled when the application has not
+    /// asked for mouse reporting, because then the wheel belongs to UCAL and
+    /// reveals scrollback instead of being forwarded.
+    pub scroll: i32,
 }
 
 /// Plain text of the visible screen, trailing blanks removed per row. This is
@@ -460,6 +464,15 @@ pub struct MouseInput<'a> {
     pub wheel_remainder: f32,
 }
 
+/// A wheel delta as whole scroll steps, whatever unit the platform reported.
+fn wheel_steps(unit: egui::MouseWheelUnit, delta: egui::Vec2) -> f32 {
+    match unit {
+        egui::MouseWheelUnit::Point => delta.y / 40.0,
+        egui::MouseWheelUnit::Line => delta.y,
+        egui::MouseWheelUnit::Page => delta.y * 3.0,
+    }
+}
+
 /// Mouse reports for a frame. Held-button and wheel state is returned so the
 /// caller can carry it into the next frame.
 pub fn translate_mouse(input: MouseInput<'_>) -> MouseActions {
@@ -480,10 +493,28 @@ pub fn translate_mouse(input: MouseInput<'_>) -> MouseActions {
         reports: Vec::new(),
         buttons_down,
         wheel_remainder,
+        scroll: 0,
     };
     if modes.mouse == MouseMode::None {
+        // The wheel is ours: turn it into scrollback movement over a tile.
         actions.buttons_down = 0;
-        actions.wheel_remainder = 0.0;
+        for event in events {
+            let egui::Event::MouseWheel { unit, delta, .. } = event else {
+                continue;
+            };
+            let over_tile = initial_pointer.is_some_and(|position| {
+                cell_coordinates(position, surface, rows, cols, advance, line_height, false)
+                    .is_some()
+            });
+            if !over_tile {
+                continue;
+            }
+            let steps = wheel_steps(*unit, *delta);
+            actions.wheel_remainder += steps;
+            let whole = actions.wheel_remainder.trunc() as i32;
+            actions.wheel_remainder -= whole as f32;
+            actions.scroll += whole;
+        }
         return actions;
     }
 
@@ -589,11 +620,7 @@ pub fn translate_mouse(input: MouseInput<'_>) -> MouseActions {
                 else {
                     continue;
                 };
-                let steps = match unit {
-                    egui::MouseWheelUnit::Point => delta.y / 40.0,
-                    egui::MouseWheelUnit::Line => delta.y,
-                    egui::MouseWheelUnit::Page => delta.y * 3.0,
-                };
+                let steps = wheel_steps(*unit, *delta);
                 if !steps.is_finite() {
                     continue;
                 }
@@ -812,6 +839,49 @@ mod tests {
         assert_eq!(press_release.reports.len(), 2);
         assert_eq!(press_release.reports[1], b"\x1b[<0;2;2m".to_vec());
         assert_eq!(press_release.buttons_down, 0);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_history_when_the_application_does_not_own_it() {
+        let surface = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(80.0, 48.0));
+        let wheel = [Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 3.0),
+            modifiers: Modifiers::NONE,
+        }];
+        let at = |position, mouse| MouseInput {
+            events: &wheel,
+            surface,
+            rows: 3,
+            cols: 10,
+            advance: 8.0,
+            line_height: 16.0,
+            modes: TerminalModes {
+                mouse,
+                ..TerminalModes::default()
+            },
+            current_modifiers: Modifiers::NONE,
+            pointer_position: position,
+            buttons_down: 0,
+            wheel_remainder: 0.0,
+        };
+
+        // No mouse reporting: the wheel is UCAL's, and it moves the view three lines.
+        let local = translate_mouse(at(Some(egui::pos2(10.0, 20.0)), MouseMode::None));
+        assert_eq!(local.scroll, 3);
+        assert!(local.reports.is_empty(), "nothing is forwarded: {local:?}");
+
+        // ...but only over the tile the pointer is on.
+        let elsewhere = translate_mouse(at(Some(egui::pos2(400.0, 20.0)), MouseMode::None));
+        assert_eq!(elsewhere.scroll, 0);
+        let no_pointer = translate_mouse(at(None, MouseMode::None));
+        assert_eq!(no_pointer.scroll, 0);
+
+        // When the application asked for mouse reporting, the wheel is its event:
+        // it must not also scroll the local view.
+        let reported = translate_mouse(at(Some(egui::pos2(10.0, 20.0)), MouseMode::Press));
+        assert_eq!(reported.scroll, 0);
+        assert_eq!(reported.reports.len(), 3, "{reported:?}");
     }
 
     #[test]

@@ -286,6 +286,10 @@ pub struct TerminalGrid {
     pub cols: u16,
     pub cursor: Option<(u16, u16)>,
     pub modes: TerminalModes,
+    /// Lines above the live screen this grid shows; 0 is the live view.
+    pub scroll: usize,
+    /// Oldest row reachable by scrolling.
+    pub scroll_max: usize,
     cells: Vec<TerminalCell>,
 }
 
@@ -296,6 +300,8 @@ impl TerminalGrid {
             cols,
             cursor: None,
             modes: TerminalModes::default(),
+            scroll: 0,
+            scroll_max: 0,
             cells: vec![TerminalCell::default(); usize::from(rows) * usize::from(cols)],
         }
     }
@@ -699,6 +705,14 @@ pub trait Engine {
     /// Re-reads the activity feed for a filter. Called only when the filter
     /// changed; the projection carries the result.
     fn set_activity_filter(&mut self, _filter: &ActivityFilter) {}
+
+    /// Moves the visible window into the session's history. `delta` is in lines:
+    /// positive scrolls towards older output. Returns `true` when the view moved,
+    /// so the caller can re-read the projection. Engines without history (the
+    /// prototype) return `false` instead of pretending.
+    fn scroll_terminal(&mut self, _session: &str, _delta: i32) -> bool {
+        false
+    }
 
     /// Tells the engine how many cells the surface can show. Returns `true`
     /// when the visible grid changed and the snapshot must be re-read.

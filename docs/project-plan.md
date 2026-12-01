@@ -518,5 +518,7 @@ and exits cleanly.
 ## 22. What is deliberately not done
 
 - Light theme (palette unbuilt), worktree/read-only
-  profile flags beyond storage (read-only is advisory), scrollback beyond the visible screen, and
-  agent-id renaming (ids are immutable).
+  profile flags beyond storage (read-only is advisory) and agent-id renaming (ids are immutable).
+  Scrollback works now: `vt100` 0.18 (upgraded from 0.15, which underflowed when the offset
+  exceeded the screen height) keeps 1000 lines, the wheel scrolls them when the CLI has not taken
+  the mouse, and a keystroke returns to the live screen.

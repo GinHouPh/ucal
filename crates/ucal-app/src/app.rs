@@ -521,7 +521,13 @@ impl AppState {
         self.mouse_wheel_remainder = mouse.wheel_remainder;
         if !mouse.reports.is_empty() {
             let bytes = mouse.reports.concat();
-            self.dispatch(Command::WriteInput { session: id, bytes });
+            self.dispatch(Command::WriteInput {
+                session: id.clone(),
+                bytes,
+            });
+        }
+        if mouse.scroll != 0 && self.engine.scroll_terminal(&id, mouse.scroll) {
+            self.refresh();
         }
     }
 

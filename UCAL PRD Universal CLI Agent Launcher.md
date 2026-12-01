@@ -466,6 +466,7 @@ mock data and the prototype's copy so the design can still be reviewed in isolat
 | --- | --- |
 | Layout, navigation, all eight pages, dialogs, toasts | Implemented 1:1 with the prototype (egui) |
 | Terminal surface | Implemented: cell-accurate grid, colours, cursor, per-tile resize |
+| Scrollback | Implemented: the parser keeps 1000 lines; the wheel over a tile scrolls into them when the running CLI has not asked for mouse reporting, a chip shows the position, and any keystroke returns to the live screen |
 | Keyboard, paste, copy, mouse reporting | Implemented: application-cursor mode, bracketed paste, SGR/UTF-8/legacy mouse, Ctrl+Shift+C |
 | Launch, quick launch, stop, restart, broadcast | Implemented on real PTYs; broadcast targets are the sessions the user ticks |
 | Session restore | Implemented: layout + selection restore, killed sessions reopen as `Interrupted` and relaunch from the stored metadata |

@@ -72,8 +72,8 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
     let font = theme::mono(TERMINAL_FONT);
 
     // Backgrounds first (cell background, then the cursor block), so text is
-    // never overdrawn by a rect.
-    if let Some((row, col)) = grid.cursor {
+    // never overdrawn by a rect. The cursor only exists on the live screen.
+    if let Some((row, col)) = grid.cursor.filter(|_| grid.scroll == 0) {
         if row < rows && col < cols {
             let cell = Rect::from_min_size(
                 egui::pos2(
@@ -129,7 +129,7 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
                     background,
                 );
             }
-            let is_cursor = grid.cursor == Some((row, col));
+            let is_cursor = grid.scroll == 0 && grid.cursor == Some((row, col));
             let color = if is_cursor {
                 LIVE_CANVAS
             } else {
@@ -150,6 +150,23 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
         }
         flush(cols, run_start, &mut run, run_color, &painter);
         row += 1;
+    }
+
+    // Scrolling into history hides the cursor, so say where the view is and how
+    // to get back; otherwise the tile looks frozen.
+    if grid.scroll > 0 {
+        let label = format!(
+            "SCROLLBACK {}/{} · type to live",
+            grid.scroll, grid.scroll_max
+        );
+        let galley = painter.layout_no_wrap(label, theme::mono(9.0), theme::TEXT);
+        let padding = egui::vec2(7.0, 3.0);
+        let size = galley.size() + padding * 2.0;
+        // Right-aligned, but never pushed off the left edge of a narrow tile.
+        let left = (rect.right() - size.x - 6.0).max(rect.left() + 6.0);
+        let chip = Rect::from_min_size(egui::pos2(left, rect.top() + 6.0), size);
+        painter.rect_filled(chip, 3, theme::PANEL);
+        painter.galley(chip.min + padding, galley, theme::TEXT);
     }
 }
 
