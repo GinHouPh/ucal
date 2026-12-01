@@ -470,7 +470,7 @@ mock data and the prototype's copy so the design can still be reviewed in isolat
 | Launch, quick launch, stop, restart, broadcast | Implemented on real PTYs; broadcast targets are the sessions the user ticks |
 | Session restore | Implemented: layout + selection restore, killed sessions reopen as `Interrupted` and relaunch from the stored metadata |
 | Projects, agents, profiles | Implemented: SQLite rows, `agents.toml` writes with round-trip validation, profile args/project/env applied at launch |
-| Profile secrets | Implemented for reading: keychain-backed environment, launch refused when a secret is missing. The form does not collect secrets yet |
+| Profile secrets | Implemented end to end: the profile editor declares variables and collects each value in a masked field, values go to the OS keychain (`keyring`, one service per profile id) and never to SQLite or `agents.toml`. A declaration without a value refuses the launch by name; removing the declaration deletes the value |
 | Worktrees | Implemented: per-profile worktrees, visible in the session table, explicit single and bulk cleanup with confirmations |
 | Activity | Implemented: summaries persisted in SQLite, queried by type/project/search, exportable as JSON |
 | Session notices | Implemented in-app (needs input / exited) |

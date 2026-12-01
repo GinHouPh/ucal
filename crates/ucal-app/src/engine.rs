@@ -159,6 +159,19 @@ pub struct Profile {
     pub readonly: bool,
     /// The profile points at an agent that is not in the registry any more.
     pub agent_missing: bool,
+    /// Environment the profile injects from the OS keychain.
+    pub variables: Vec<ProfileVariable>,
+}
+
+/// One environment variable a profile declares, and whether the OS keychain
+/// currently holds its value. The value itself never crosses the seam.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileVariable {
+    /// Name the launched agent sees.
+    pub name: String,
+    /// Keychain entry id; opaque to the UI.
+    pub secret: String,
+    pub has_value: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -630,6 +643,23 @@ pub enum Command {
     },
     UseProfile {
         id: String,
+    },
+    /// Declares a new environment variable on a profile. The value is a separate
+    /// step: a declaration without a stored value refuses to launch.
+    AddProfileVariable {
+        profile: String,
+        name: String,
+    },
+    /// Drops the declaration and deletes the value from the OS keychain.
+    RemoveProfileVariable {
+        profile: String,
+        secret: String,
+    },
+    /// Writes one value to the OS keychain. It never reaches the database.
+    SetProfileSecret {
+        profile: String,
+        secret: String,
+        value: String,
     },
     SetSetting {
         key: String,

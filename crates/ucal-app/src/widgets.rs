@@ -354,6 +354,36 @@ pub fn input(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str, width: f32)
     inner.inner
 }
 
+/// Same frame as `input`, but the characters are masked: a value typed here is
+/// on its way to the OS keychain and should not sit on screen.
+pub fn secret_input(
+    ui: &mut Ui,
+    id: &str,
+    buffer: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    let inner = Frame::new()
+        .fill(INPUT_BG)
+        .stroke(Stroke::new(1.0_f32, LINE))
+        .corner_radius(cr(7))
+        .inner_margin(Margin::symmetric(9, 7))
+        .show(ui, |ui| {
+            ui.set_width(width.max(40.0));
+            ui.add(
+                egui::TextEdit::singleline(buffer)
+                    .id_salt(id)
+                    .frame(false)
+                    .password(true)
+                    .desired_width(f32::INFINITY)
+                    .font(mono(10.0))
+                    .text_color(TEXT)
+                    .hint_text(RichText::new(hint).font(mono(10.0)).color(DIM)),
+            )
+        });
+    inner.inner
+}
+
 pub fn text_area(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str, rows: usize) -> Response {
     let inner = Frame::new()
         .fill(INPUT_BG)

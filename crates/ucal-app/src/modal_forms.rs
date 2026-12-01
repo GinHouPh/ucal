@@ -3,7 +3,9 @@
 use crate::app::{AppState, Modal, Page};
 use crate::collections::choice_slot;
 use crate::theme::*;
-use crate::widgets::{field_label, input, select, text, wrapped};
+use crate::widgets::{
+    badge, button, field_label, input, secret_input, select, text, wrapped, BtnKind,
+};
 use eframe::egui::{Sense, Ui, Vec2};
 
 /// Two-column option grid laid out on explicit rects (`.choices`).
@@ -287,11 +289,13 @@ pub fn body(
             });
         }
         Modal::ProfileEdit {
+            id,
             name,
             description,
             worktree,
             readonly,
-            ..
+            new_variable,
+            values,
         } => {
             field(ui, "Profile name", |ui| {
                 full_input(ui, "m-edit-profile-name", name, "")
@@ -326,6 +330,81 @@ pub fn body(
                 ) {
                     *readonly = value == "true";
                 }
+            });
+            // Values are typed here and go straight to the OS keychain; they are
+            // never written to the database or to `agents.toml`.
+            field(ui, "Environment variables", |ui| {
+                let declared = app
+                    .profiles()
+                    .iter()
+                    .find(|profile| &profile.id == id)
+                    .map(|profile| profile.variables.clone())
+                    .unwrap_or_default();
+                if declared.is_empty() {
+                    wrapped(
+                        ui,
+                        "None declared. Secret values live in the OS keychain, never in the profile.".to_string(),
+                        sans(9.5),
+                        DIM,
+                    );
+                }
+                for variable in &declared {
+                    // One left-to-right row per variable. Nesting a right-to-left
+                    // layout inside the field's measured width made the dialog
+                    // measure as empty and render as a blank panel.
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        badge(
+                            ui,
+                            if variable.has_value {
+                                "Stored"
+                            } else {
+                                "Missing"
+                            },
+                            if variable.has_value { GREEN } else { AMBER },
+                            if variable.has_value {
+                                GREEN_BG
+                            } else {
+                                AMBER_BG
+                            },
+                        );
+                        text(ui, variable.name.clone(), mono(9.5), TEXT);
+                        let draft = values.entry(variable.secret.clone()).or_default();
+                        secret_input(ui, "m-profile-secret", draft, "value", 120.0);
+                        if button(ui, "Save", BtnKind::Mini).clicked() {
+                            actions.push(crate::actions::Action::SetProfileSecret {
+                                profile: id.clone(),
+                                secret: variable.secret.clone(),
+                                value: std::mem::take(draft),
+                            });
+                        }
+                        if button(ui, "Remove", BtnKind::Mini).clicked() {
+                            actions.push(crate::actions::Action::RemoveProfileVariable {
+                                profile: id.clone(),
+                                secret: variable.secret.clone(),
+                            });
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    input(
+                        ui,
+                        "m-profile-newvar",
+                        new_variable,
+                        "ANTHROPIC_API_KEY",
+                        200.0,
+                    );
+                    if button(ui, "Add variable", BtnKind::Mini).clicked()
+                        && !new_variable.trim().is_empty()
+                    {
+                        actions.push(crate::actions::Action::AddProfileVariable {
+                            profile: id.clone(),
+                            name: std::mem::take(new_variable),
+                        });
+                    }
+                });
             });
         }
         Modal::QuickSwitch { page } => {

@@ -33,6 +33,21 @@ pub enum Action {
     ProjectPin(String),
     ProfileEdit(String),
     ProfileUse(String),
+    /// Declare a new keychain-backed environment variable on a profile.
+    AddProfileVariable {
+        profile: String,
+        name: String,
+    },
+    RemoveProfileVariable {
+        profile: String,
+        secret: String,
+    },
+    /// Write one value to the OS keychain; the profile id and secret stay opaque.
+    SetProfileSecret {
+        profile: String,
+        secret: String,
+        value: String,
+    },
     ClearFilters,
     ToggleSetting(String),
     ResetSettings,
@@ -183,11 +198,30 @@ impl AppState {
                         description: profile.desc,
                         worktree: profile.worktree,
                         readonly: profile.readonly,
+                        new_variable: String::new(),
+                        values: std::collections::HashMap::new(),
                     });
                 }
             }
             Action::ProfileUse(id) => {
                 self.dispatch(Command::UseProfile { id });
+            }
+            Action::AddProfileVariable { profile, name } => {
+                self.dispatch(Command::AddProfileVariable { profile, name });
+            }
+            Action::RemoveProfileVariable { profile, secret } => {
+                self.dispatch(Command::RemoveProfileVariable { profile, secret });
+            }
+            Action::SetProfileSecret {
+                profile,
+                secret,
+                value,
+            } => {
+                self.dispatch(Command::SetProfileSecret {
+                    profile,
+                    secret,
+                    value,
+                });
             }
             Action::ClearFilters => {
                 self.status_filter = "all".into();
@@ -342,6 +376,9 @@ impl AppState {
                 description,
                 worktree,
                 readonly,
+                // Secrets are saved one at a time from their own row, so the
+                // dialog's confirm button only writes the profile itself.
+                ..
             } => {
                 self.dispatch(Command::UpdateProfile {
                     id,

@@ -195,6 +195,23 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
             mono(9.0),
             DIM,
         );
+        if !profile.variables.is_empty() {
+            let missing = profile
+                .variables
+                .iter()
+                .filter(|variable| !variable.has_value)
+                .count();
+            let label = if missing == 0 {
+                format!("SECRETS   {} stored", profile.variables.len())
+            } else {
+                format!(
+                    "SECRETS   {} of {} missing",
+                    missing,
+                    profile.variables.len()
+                )
+            };
+            text(ui, label, mono(9.0), if missing == 0 { DIM } else { AMBER });
+        }
         ui.add_space(9.0);
         let gap = 6.0;
         let half = ((ui.available_width() - gap) / 2.0).floor().max(60.0);

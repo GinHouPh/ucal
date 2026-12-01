@@ -41,6 +41,10 @@ pub struct LiveEngine {
     export_path: std::path::PathBuf,
     /// Notices produced by status transitions, drained by `tick`.
     pending_notices: Vec<Notice>,
+    /// Which declared variables the keychain currently holds. Reading the
+    /// keychain every frame would be wasteful and would nag the OS, so it is
+    /// refreshed when profiles change and after a write.
+    secret_presence: HashMap<(i64, String), bool>,
     /// Where OS-level toasts go (injectable in tests).
     toasts: std::sync::Arc<dyn crate::toasts::ToastSink>,
     /// Keychain used for profile environment variables (injectable in tests).
@@ -119,6 +123,7 @@ impl LiveEngine {
             registry_path,
             export_path: std::path::PathBuf::from("ucal-activity.json"),
             pending_notices: Vec::new(),
+            secret_presence: HashMap::new(),
             toasts: std::sync::Arc::new(crate::toasts::SystemToasts),
             keychain: std::sync::Arc::new(crate::profile_secrets::OsKeychainProfileSecretStore),
             manager: SessionManager::default(),
@@ -302,6 +307,7 @@ impl LiveEngine {
             .iter()
             .map(|(id, _)| id.clone())
             .collect();
+        self.refresh_secret_presence(&stored);
         self.profiles = stored
             .iter()
             .map(|profile| Profile {
@@ -323,8 +329,49 @@ impl LiveEngine {
                 shell: profile.definition.agent_id.clone(),
                 worktree: profile.definition.worktree,
                 readonly: profile.definition.readonly,
+                variables: profile
+                    .definition
+                    .environment_variables
+                    .iter()
+                    .map(|variable| crate::engine::ProfileVariable {
+                        name: variable.name.clone(),
+                        secret: variable.secret_id.clone(),
+                        has_value: self
+                            .secret_presence
+                            .get(&(profile.id, variable.secret_id.clone()))
+                            .copied()
+                            .unwrap_or(false),
+                    })
+                    .collect(),
             })
             .collect();
+    }
+
+    /// Asks the keychain which declared secrets exist. A locked or absent
+    /// keychain reports "missing" rather than blocking the Profiles page.
+    fn refresh_secret_presence(&mut self, stored: &[ucal_core::StoredProfile]) {
+        let mut presence = HashMap::new();
+        for profile in stored {
+            for variable in &profile.definition.environment_variables {
+                let present = self
+                    .keychain
+                    .get_password(profile.id, &variable.secret_id)
+                    .is_ok();
+                presence.insert((profile.id, variable.secret_id.clone()), present);
+            }
+        }
+        self.secret_presence = presence;
+    }
+
+    /// The stored definition behind a profile view id, if it still exists.
+    fn stored_profile(&self, id: &str) -> Option<(i64, ucal_core::ProfileDefinition)> {
+        let row = self.profile_row(id)?;
+        self.store
+            .list_profiles()
+            .ok()?
+            .into_iter()
+            .find(|profile| profile.id == row)
+            .map(|profile| (row, profile.definition))
     }
 
     fn profile_row(&self, id: &str) -> Option<i64> {
@@ -1457,6 +1504,104 @@ impl Engine for LiveEngine {
                     Err(error) => vec![EngineEvent::Error(error.to_string())],
                 }
             }
+            Command::AddProfileVariable { profile, name } => {
+                let Some((row, mut definition)) = self.stored_profile(&profile) else {
+                    return vec![EngineEvent::Error("Unknown profile.".into())];
+                };
+                let name = name.trim().to_ascii_uppercase();
+                if name.is_empty() {
+                    return vec![EngineEvent::Error(
+                        "An environment variable name is required.".into(),
+                    )];
+                }
+                definition
+                    .environment_variables
+                    .push(ucal_core::ProfileEnvironmentVariable {
+                        // The secret id has to survive a keychain round trip, so
+                        // it is derived once here and never shown again.
+                        secret_id: format!("{}-{}", row, crate::engine::slugify(&name)),
+                        name: name.clone(),
+                    });
+                match validate_profile_definition(&definition)
+                    .and_then(|definition| self.store.update_profile(row, &definition))
+                {
+                    Ok(()) => {
+                        self.reload_profiles();
+                        vec![EngineEvent::Toast(format!(
+                            "{name} declared. Launches refuse to start until it has a value."
+                        ))]
+                    }
+                    Err(error) => vec![EngineEvent::Error(error.to_string())],
+                }
+            }
+            Command::RemoveProfileVariable { profile, secret } => {
+                let Some((row, mut definition)) = self.stored_profile(&profile) else {
+                    return vec![EngineEvent::Error("Unknown profile.".into())];
+                };
+                let before = definition.environment_variables.len();
+                definition
+                    .environment_variables
+                    .retain(|variable| variable.secret_id != secret);
+                if definition.environment_variables.len() == before {
+                    return vec![EngineEvent::Error(
+                        "That variable is not declared on this profile.".into(),
+                    )];
+                }
+                match validate_profile_definition(&definition)
+                    .and_then(|definition| self.store.update_profile(row, &definition))
+                {
+                    Ok(()) => {
+                        // The declaration is gone; now take the value with it, and
+                        // report it if the keychain refuses.
+                        let deleted =
+                            crate::profile_secrets::forget_secret(&*self.keychain, row, &secret);
+                        self.reload_profiles();
+                        match deleted {
+                            Ok(()) => {
+                                vec![EngineEvent::Toast("Variable and its value removed.".into())]
+                            }
+                            Err(error) => vec![EngineEvent::Error(error)],
+                        }
+                    }
+                    Err(error) => vec![EngineEvent::Error(error.to_string())],
+                }
+            }
+            Command::SetProfileSecret {
+                profile,
+                secret,
+                value,
+            } => {
+                let Some((row, definition)) = self.stored_profile(&profile) else {
+                    return vec![EngineEvent::Error("Unknown profile.".into())];
+                };
+                let Some(variable) = definition
+                    .environment_variables
+                    .iter()
+                    .find(|variable| variable.secret_id == secret)
+                else {
+                    return vec![EngineEvent::Error(
+                        "That variable is not declared on this profile.".into(),
+                    )];
+                };
+                if value.trim().is_empty() {
+                    return vec![EngineEvent::Error("A secret value cannot be empty.".into())];
+                }
+                match crate::profile_secrets::store_secret(
+                    &*self.keychain,
+                    row,
+                    &secret,
+                    value.trim(),
+                ) {
+                    Ok(()) => {
+                        self.reload_profiles();
+                        vec![EngineEvent::Toast(format!(
+                            "{} saved in the OS keychain.",
+                            variable.name
+                        ))]
+                    }
+                    Err(error) => vec![EngineEvent::Error(error)],
+                }
+            }
             Command::UseProfile { id } => {
                 let Some(row) = self.profile_row(&id) else {
                     return vec![EngineEvent::Error("Unknown profile.".into())];
@@ -2251,6 +2396,147 @@ mod tests {
                 .contains("from-the-profile")),
             "profile arguments never reached the process: {}",
             screen(&engine, &id)
+        );
+    }
+
+    #[test]
+    fn a_declared_secret_is_stored_in_the_keychain_and_reaches_the_process() {
+        // The whole editor flow through the seam: declare, save, launch, remove.
+        let dir = temp_dir("secret-editor");
+        let keychain = std::sync::Arc::new(MemoryKeychain::default());
+        let mut engine = engine_at(&dir).with_keychain(keychain.clone());
+        engine.dispatch(Command::AddProfile {
+            name: "Secret editor".into(),
+            description: String::new(),
+            worktree: false,
+            readonly: false,
+        });
+        let profile_id = engine.snapshot().profiles[0].id.clone();
+        // Point the profile at a probe that prints the variable.
+        let probe = if cfg!(windows) {
+            "echo token=%UCAL_EDITOR_TOKEN%"
+        } else {
+            "echo token=$UCAL_EDITOR_TOKEN"
+        };
+        let stored = engine.store.list_profiles().unwrap();
+        let mut definition = stored[0].definition.clone();
+        definition.extra_args = shell_run(probe);
+        engine
+            .store
+            .update_profile(stored[0].id, &definition)
+            .unwrap();
+        engine.reload_profiles();
+
+        // Declaring a variable does not invent a value.
+        let declared = engine.dispatch(Command::AddProfileVariable {
+            profile: profile_id.clone(),
+            name: "ucal_editor_token".into(),
+        });
+        assert!(
+            matches!(declared.as_slice(), [EngineEvent::Toast(_)]),
+            "{declared:?}"
+        );
+        let variables = engine.snapshot().profiles[0].variables.clone();
+        assert_eq!(variables.len(), 1);
+        assert_eq!(
+            variables[0].name, "UCAL_EDITOR_TOKEN",
+            "names are upper-cased"
+        );
+        assert!(!variables[0].has_value, "a fresh declaration has no value");
+        let secret = variables[0].secret.clone();
+
+        // The same name twice is a mistake, and it says so.
+        let duplicate = engine.dispatch(Command::AddProfileVariable {
+            profile: profile_id.clone(),
+            name: "UCAL_EDITOR_TOKEN".into(),
+        });
+        assert!(
+            matches!(duplicate.as_slice(), [EngineEvent::Error(_)]),
+            "{duplicate:?}"
+        );
+
+        // Launching without a value is refused by name.
+        let project = engine.snapshot().projects[0].id.clone();
+        let refused = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project: project.clone(),
+            profile: profile_id.clone(),
+            label: "no value".into(),
+        });
+        assert!(
+            format!("{refused:?}").contains("UCAL_EDITOR_TOKEN"),
+            "{refused:?}"
+        );
+        assert!(engine.snapshot().sessions.is_empty());
+
+        // An empty value is refused rather than stored.
+        let empty = engine.dispatch(Command::SetProfileSecret {
+            profile: profile_id.clone(),
+            secret: secret.clone(),
+            value: "   ".into(),
+        });
+        assert!(
+            matches!(empty.as_slice(), [EngineEvent::Error(_)]),
+            "{empty:?}"
+        );
+
+        // Saving the value flips the badge and writes the keychain.
+        let saved = engine.dispatch(Command::SetProfileSecret {
+            profile: profile_id.clone(),
+            secret: secret.clone(),
+            value: "s3cret-value".into(),
+        });
+        assert!(
+            matches!(saved.as_slice(), [EngineEvent::Toast(_)]),
+            "{saved:?}"
+        );
+        assert!(engine.snapshot().profiles[0].variables[0].has_value);
+        assert_eq!(
+            keychain
+                .values
+                .lock()
+                .unwrap()
+                .get(&(stored[0].id, secret.clone())),
+            Some(&"s3cret-value".to_string()),
+            "the value belongs in the keychain, not the profile"
+        );
+
+        // ...and the launched process really receives it.
+        let launched = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: profile_id.clone(),
+            label: "with value".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &launched[0] else {
+            panic!("expected a created session: {launched:?}");
+        };
+        let id = id.clone();
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("token=s3cret-value")),
+            "the secret never reached the child environment: {}",
+            screen(&engine, &id)
+        );
+
+        // Removing the declaration takes the value with it.
+        let removed = engine.dispatch(Command::RemoveProfileVariable {
+            profile: profile_id,
+            secret: secret.clone(),
+        });
+        assert!(
+            matches!(removed.as_slice(), [EngineEvent::Toast(_)]),
+            "{removed:?}"
+        );
+        assert!(engine.snapshot().profiles[0].variables.is_empty());
+        assert!(
+            keychain
+                .values
+                .lock()
+                .unwrap()
+                .get(&(stored[0].id, secret))
+                .is_none(),
+            "the keychain entry must not outlive the declaration"
         );
     }
 

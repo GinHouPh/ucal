@@ -55,7 +55,7 @@ secrets, worktrees, persistence, notifications, export, and every setting's effe
 | PTY sessions, terminal parsing, status tracking | **Built, disconnected** (`ucal-core`: `SessionManager`, `vt100`, `SessionStatusTracker`) |
 | SQLite persistence, restore semantics | **Built, disconnected** (`SqliteStore`, migrations, startup recovery) |
 | Agent registry + version checks | **Built, disconnected** (`AgentRegistry`, `agent_health.rs`) |
-| Profiles + keychain secrets | **Built, disconnected** (`profile_secrets.rs`, `profile_environment_variables`) |
+| Profiles + keychain secrets | **Built and wired** (`profile_secrets.rs`, editor declares variables and collects values) |
 | Worktrees + cleanup | **Built, disconnected** (`git_worktree.rs`) |
 | Desktop notifications | **Built and wired** (`toasts.rs` over `notify-rust`, separate from in-app notices) |
 | Terminal input translation (keys, mouse, paste, copy) | **Removed** with the old UI (recoverable from git `HEAD`) |
@@ -518,5 +518,5 @@ and exits cleanly.
 ## 22. What is deliberately not done
 
 - Light theme (palette unbuilt), worktree/read-only
-  profile flags beyond storage (read-only is advisory), profile secret *entry* (reading works),
-  scrollback beyond the visible screen, and agent-id renaming (ids are immutable).
+  profile flags beyond storage (read-only is advisory), scrollback beyond the visible screen, and
+  agent-id renaming (ids are immutable).

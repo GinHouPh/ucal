@@ -158,6 +158,10 @@ pub enum Modal {
         description: String,
         worktree: bool,
         readonly: bool,
+        /// Draft name for a variable that is not declared yet.
+        new_variable: String,
+        /// Typed secret values, keyed by secret id, until each row is saved.
+        values: std::collections::HashMap<String, String>,
     },
     QuickSwitch {
         page: Page,

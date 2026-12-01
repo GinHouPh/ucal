@@ -18,6 +18,8 @@ pub struct MockEngine {
     sessions: Vec<Session>,
     activities: Vec<Activity>,
     profiles: Vec<Profile>,
+    /// Prototype-only in-memory secrets, keyed by (profile id, secret id).
+    secret_values: HashMap<(String, String), String>,
     settings: Settings,
     terminals: HashMap<String, TerminalGrid>,
     next_id: u64,
@@ -37,6 +39,7 @@ impl Default for MockEngine {
             sessions,
             activities: seed_activities(),
             profiles: seed_profiles(),
+            secret_values: HashMap::new(),
             settings: Settings::default(),
             terminals,
             // Seed ids are 1..5 (s1..s4, p1..p3, custom…, pr…); new records
@@ -456,6 +459,7 @@ impl Engine for MockEngine {
                 let id = format!("pr{}", self.id());
                 self.profiles.push(Profile {
                     agent_missing: false,
+                    variables: Vec::new(),
                     id,
                     name: name.trim().into(),
                     desc: if description.trim().is_empty() {
@@ -483,6 +487,76 @@ impl Engine for MockEngine {
                     profile.readonly = readonly;
                 }
                 vec![EngineEvent::Toast("Profile updated.".into())]
+            }
+            Command::AddProfileVariable { profile, name } => {
+                let name = name.trim().to_ascii_uppercase();
+                if name.is_empty() {
+                    return vec![EngineEvent::Error(
+                        "An environment variable name is required.".into(),
+                    )];
+                }
+                let Some(entry) = self.profiles.iter_mut().find(|entry| entry.id == profile) else {
+                    return vec![EngineEvent::Error("Profile no longer exists.".into())];
+                };
+                if entry.variables.iter().any(|variable| variable.name == name) {
+                    return vec![EngineEvent::Error(format!(
+                        "{name} is already declared on this profile."
+                    ))];
+                }
+                entry.variables.push(crate::engine::ProfileVariable {
+                    secret: crate::engine::slugify(&name),
+                    name: name.clone(),
+                    has_value: false,
+                });
+                vec![EngineEvent::Toast(format!(
+                    "{name} declared. Add its value in this profile."
+                ))]
+            }
+            Command::RemoveProfileVariable { profile, secret } => {
+                let Some(entry) = self.profiles.iter_mut().find(|entry| entry.id == profile) else {
+                    return vec![EngineEvent::Error("Profile no longer exists.".into())];
+                };
+                let before = entry.variables.len();
+                entry.variables.retain(|variable| variable.secret != secret);
+                if entry.variables.len() == before {
+                    return vec![EngineEvent::Error(
+                        "That variable is not declared on this profile.".into(),
+                    )];
+                }
+                self.secret_values.remove(&(profile, secret));
+                vec![EngineEvent::Toast(
+                    "Variable removed from the prototype profile.".into(),
+                )]
+            }
+            Command::SetProfileSecret {
+                profile,
+                secret,
+                value,
+            } => {
+                // The prototype engine keeps values in memory so the flow can be
+                // reviewed without a keychain; it says so rather than pretending.
+                let Some(entry) = self.profiles.iter_mut().find(|entry| entry.id == profile) else {
+                    return vec![EngineEvent::Error("Profile no longer exists.".into())];
+                };
+                if value.trim().is_empty() {
+                    return vec![EngineEvent::Error("A secret value cannot be empty.".into())];
+                }
+                let Some(variable) = entry
+                    .variables
+                    .iter_mut()
+                    .find(|variable| variable.secret == secret)
+                else {
+                    return vec![EngineEvent::Error(
+                        "That variable is not declared on this profile.".into(),
+                    )];
+                };
+                variable.has_value = true;
+                let name = variable.name.clone();
+                self.secret_values
+                    .insert((profile, secret), value.trim().to_string());
+                vec![EngineEvent::Toast(format!(
+                    "{name} saved in the prototype state."
+                ))]
             }
             Command::UseProfile { id } => {
                 if !self.profiles.iter().any(|profile| profile.id == id) {
@@ -947,6 +1021,7 @@ fn seed_profiles() -> Vec<Profile> {
             shell: "Default shell".into(),
             worktree: false,
             readonly: false,
+            variables: Vec::new(),
         },
         Profile {
             agent_missing: false,
@@ -956,6 +1031,7 @@ fn seed_profiles() -> Vec<Profile> {
             shell: "Default shell".into(),
             worktree: false,
             readonly: true,
+            variables: Vec::new(),
         },
         Profile {
             agent_missing: false,
@@ -965,6 +1041,7 @@ fn seed_profiles() -> Vec<Profile> {
             shell: "Default shell".into(),
             worktree: true,
             readonly: false,
+            variables: Vec::new(),
         },
     ]
 }
@@ -1080,6 +1157,48 @@ mod tests {
         let settings = engine.snapshot().settings;
         assert!(settings.notifications);
         assert!(!settings.desktop_notifications);
+    }
+
+    #[test]
+    fn prototype_profiles_accept_declared_variables_and_values() {
+        let mut engine = MockEngine::new();
+        let profile = engine.snapshot().profiles[0].id.clone();
+        assert!(engine.snapshot().profiles[0].variables.is_empty());
+
+        let declared = engine.dispatch(Command::AddProfileVariable {
+            profile: profile.clone(),
+            name: "anthropic_api_key".into(),
+        });
+        assert!(
+            matches!(declared.as_slice(), [EngineEvent::Toast(_)]),
+            "{declared:?}"
+        );
+        let variables = engine.snapshot().profiles[0].variables.clone();
+        assert_eq!(variables[0].name, "ANTHROPIC_API_KEY");
+        assert!(!variables[0].has_value);
+
+        let empty = engine.dispatch(Command::SetProfileSecret {
+            profile: profile.clone(),
+            secret: variables[0].secret.clone(),
+            value: String::new(),
+        });
+        assert!(
+            matches!(empty.as_slice(), [EngineEvent::Error(_)]),
+            "{empty:?}"
+        );
+
+        engine.dispatch(Command::SetProfileSecret {
+            profile: profile.clone(),
+            secret: variables[0].secret.clone(),
+            value: "sk-prototype".into(),
+        });
+        assert!(engine.snapshot().profiles[0].variables[0].has_value);
+
+        engine.dispatch(Command::RemoveProfileVariable {
+            profile,
+            secret: variables[0].secret.clone(),
+        });
+        assert!(engine.snapshot().profiles[0].variables.is_empty());
     }
 
     #[test]
