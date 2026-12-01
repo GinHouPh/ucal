@@ -357,7 +357,7 @@ A settings row is either a switch the build honours or a statement of fact with 
 | Confirm before closing active sessions | switch | confirmation dialogs on stop/remove/cleanup |
 | Warn about shared working directories | switch | stored; warn copy lives in the Worktree section |
 | Session notices | switch | in-app notice on *needs input* / *exited* transitions |
-| Desktop notifications | badge "Not available" | no OS toast integration in this build |
+| Desktop notifications | switch (live) / badge "Live sessions only" (prototype) | OS toast on *needs input* / *exited*, independent of the in-app notice |
 | Share anonymous usage diagnostics | badge "Always off" | no collector; terminal content is never captured |
 | Use dark appearance | switch | stored theme preference |
 
@@ -370,6 +370,6 @@ This schema is the prototype's contract, and the Rust app implements it: the eig
 component inventory, the tokens and the interaction rules above are what `crates/ucal-app`
 renders. Where the prototype described a behaviour the build does not have, the deviation is
 recorded rather than hidden — see `docs/project-plan.md` sections 19–22 and the "Implementation
-status" table in the PRD. In short: OS notifications, a light theme, profile secret entry,
-scrollback beyond the visible screen and agent-id renaming are not implemented; everything else
-in this document runs against real PTY sessions with a local SQLite store.
+status" table in the PRD. In short: a light theme, profile secret entry, scrollback beyond the
+visible screen and agent-id renaming are not implemented; everything else in this document runs
+against real PTY sessions with a local SQLite store.

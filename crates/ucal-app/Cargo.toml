@@ -10,4 +10,7 @@ edition = "2021"
 eframe = "0.33"
 ucal-core = { path = "../ucal-core" }
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
+# Desktop notifications. The `z` feature keeps Linux on zbus so the build never
+# needs libdbus headers.
+notify-rust = { version = "4", default-features = false, features = ["z"] }
 zeroize = "1.8"

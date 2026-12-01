@@ -23,6 +23,15 @@ enum Row {
 }
 
 impl Row {
+    /// Which keys the UI will actually offer, for tests.
+    #[cfg(test)]
+    fn key(&self) -> Option<&'static str> {
+        match self {
+            Self::Toggle { key, .. } => Some(key),
+            Self::Fixed { .. } => None,
+        }
+    }
+
     const fn toggle(key: &'static str, title: &'static str, description: &'static str) -> Self {
         Self::Toggle {
             key,
@@ -46,7 +55,7 @@ impl Row {
     }
 }
 
-type SettingGroup = (&'static str, &'static [Row]);
+type SettingGroup = (&'static str, Vec<Row>);
 
 pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     super::page_actions(ui, |ui| {
@@ -55,10 +64,12 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         }
     });
 
-    static GROUPS: [SettingGroup; 3] = [
+    let desktop_notifications = desktop_notifications_row(app.is_live());
+
+    let groups: Vec<SettingGroup> = vec![
         (
             "Session management",
-            &[
+            vec![
                 Row::toggle(
                     "restore",
                     "Restore sessions on startup",
@@ -79,25 +90,18 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         ),
         (
             "Notifications",
-            &[
+            vec![
                 Row::toggle(
                     "notifications",
                     "Session notices",
                     "Show an in-app notice when an agent needs input or exits.",
                 ),
-                // Nothing sends OS toasts yet, so the row says so instead of
-                // offering a switch that would do nothing.
-                Row::fixed(
-                    "Desktop notifications",
-                    "OS-level toasts are not wired in this build. Session notices appear inside UCAL.",
-                    "Not available",
-                    "",
-                ),
+                desktop_notifications,
             ],
         ),
         (
             "Privacy & appearance",
-            &[
+            vec![
                 // The PRD forbids terminal-content telemetry, so this is a
                 // statement of fact rather than a control.
                 Row::fixed(
@@ -115,7 +119,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         ),
     ];
 
-    for (title, items) in GROUPS.iter() {
+    for (title, items) in &groups {
         panel(ui, |ui| {
             panel_head(ui, title, "", |_ui| {});
             for row in items.iter() {
@@ -205,4 +209,39 @@ fn static_row(ui: &mut Ui, title: &str, description: &str, badge: Option<&str>, 
         response.rect.bottom() - 0.5,
         Stroke::new(1.0_f32, SETTING_LINE),
     );
+}
+
+/// Prototype data has no processes behind it, so a desktop toast there would be
+/// theatre: the switch only exists where the engine can actually raise one.
+fn desktop_notifications_row(live: bool) -> Row {
+    if live {
+        Row::toggle(
+            "desktopNotifications",
+            "Desktop notifications",
+            "Ask the operating system for a notification when an agent needs input or exits.",
+        )
+    } else {
+        Row::fixed(
+            "Desktop notifications",
+            "Prototype data has no processes to watch, so there is nothing to notify about.",
+            "Live sessions only",
+            "",
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desktop_switch_exists_only_where_it_can_do_something() {
+        // Live: a real switch on the store-backed setting.
+        assert_eq!(
+            desktop_notifications_row(true).key(),
+            Some("desktopNotifications")
+        );
+        // Prototype: a statement, never a control that cannot work.
+        assert_eq!(desktop_notifications_row(false).key(), None);
+    }
 }

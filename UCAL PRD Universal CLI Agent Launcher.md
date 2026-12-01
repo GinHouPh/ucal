@@ -325,7 +325,7 @@ The native UI displays each live status and, when enabled in Settings, keeps up 
 
 The app can send native waiting-for-input and exited notifications through `notify-rust`. Desktop notifications are disabled by default and have a separate SQLite-persisted preference from the in-app activity notices. A transition tracker deduplicates notifications per live session; repeated state events do not produce duplicate notifications, while a later transition back into Waiting can notify again. In-app notices continue independently as the fallback when the OS notification service is unavailable.
 
-The notification title identifies the transition, and its body contains only the configured agent display name (or a generated session label) and the project folder's final name. Terminal output, prompts, executable paths, command arguments, and secrets are not included. Notification-click focus is not implemented: UCAL does not register action callbacks because click delivery is not consistently reliable across the supported native backends.
+The notification title is the transition itself ("Needs input" or "Exited"), and its body is the same sentence the in-app notice shows: the configured agent display name and the session label. Terminal output, prompts, executable paths, command arguments, and secrets are not included. Notification-click focus is not implemented: UCAL does not register action callbacks because click delivery is not consistently reliable across the supported native backends.
 
 `notify-rust` uses its pure-Rust `zbus` backend by default on Linux/BSD, requiring a session D-Bus service with an XDG-compatible notification daemon at runtime but no `libdbus` development headers to build. macOS uses the platform notification API through `mac-notification-sys`; Windows uses WinRT through `tauri-winrt-notification`. CI's Windows/Linux/macOS matrix compiles these platform backends and tests payload construction, preference gating, and transition deduplication; it does not require a live desktop notification service. The app and UI remain Rust-native.
 
@@ -367,7 +367,7 @@ The native Settings page exposes only persisted preferences with implemented beh
 
 - **Theme:** Light or Dark, applied immediately and saved in SQLite.
 - **In-app notices:** enables/disables waiting, stop and exit notices in the in-app activity list; disabling clears currently visible notices.
-- **Desktop notifications:** disabled by default; when enabled, sends native waiting and exit notifications and saves the preference in SQLite. Notification content is limited to the agent/session label and project folder name. If the OS service fails, the error is surfaced and in-app notices remain available when enabled.
+- **Desktop notifications:** disabled by default; when enabled, sends a native toast on every *needs input* and *exited* transition and saves the preference in SQLite. It is independent of the in-app notice, so either can be on alone. Content is limited to the agent display name and session label. A missing or failing notification service is ignored rather than surfaced: it must never interrupt a running session, and the in-app notice remains the reliable channel.
 - **Restore last project/session/layout:** enabled by default; toggling it is saved immediately and changes the next startup. When disabled, the next startup does not select the previous project/session or restore the Live layout. Session history is retained, and old processes are still marked interrupted rather than reattached.
 - **Git worktree isolation:** disabled by default; when enabled, new launches use a per-session worktree. Failed Git validation/setup blocks launch without falling back to the shared project. Existing session worktrees remain in use after toggling the setting off.
 
@@ -473,7 +473,8 @@ mock data and the prototype's copy so the design can still be reviewed in isolat
 | Profile secrets | Implemented for reading: keychain-backed environment, launch refused when a secret is missing. The form does not collect secrets yet |
 | Worktrees | Implemented: per-profile worktrees, visible in the session table, explicit single and bulk cleanup with confirmations |
 | Activity | Implemented: summaries persisted in SQLite, queried by type/project/search, exportable as JSON |
-| Session notices | Implemented in-app (needs input / exited). OS desktop notifications are **not** implemented and the setting says so |
+| Session notices | Implemented in-app (needs input / exited) |
+| Desktop notifications | Implemented for live sessions: an OS toast on every *needs input* / *exited* edge when the setting is on, separate from the in-app notice. A missing notification service is inert. Prototype sessions show the row as a statement, because they have no processes to watch |
 | Telemetry | **Not implemented by design** — no collector, no terminal-content capture; the setting is a statement, not a switch |
 | Themes | Dark palette only; the preference is stored |
 | Agent rename migration | Not needed yet: ids cannot be renamed (add refuses duplicates, edit keeps the id). Profiles referencing an unknown id are flagged and cannot launch |

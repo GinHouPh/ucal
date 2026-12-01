@@ -165,7 +165,8 @@ pub struct Profile {
 pub struct Settings {
     pub restore: bool,
     pub notifications: bool,
-    pub sounds: bool,
+    /// OS-level toasts, not the in-app notice.
+    pub desktop_notifications: bool,
     pub confirm_close: bool,
     pub worktree_warn: bool,
     pub telemetry: bool,
@@ -177,7 +178,7 @@ impl Default for Settings {
         Self {
             restore: true,
             notifications: true,
-            sounds: false,
+            desktop_notifications: false,
             confirm_close: true,
             worktree_warn: true,
             telemetry: false,
@@ -191,7 +192,8 @@ impl Settings {
         match key {
             "restore" => self.restore,
             "notifications" => self.notifications,
-            "sounds" => self.sounds,
+            // The prototype key, kept so older values still read.
+            "desktopNotifications" | "sounds" => self.desktop_notifications,
             "confirmClose" => self.confirm_close,
             "worktreeWarn" => self.worktree_warn,
             "telemetry" => self.telemetry,
@@ -204,7 +206,7 @@ impl Settings {
         match key {
             "restore" => self.restore = value,
             "notifications" => self.notifications = value,
-            "sounds" => self.sounds = value,
+            "desktopNotifications" | "sounds" => self.desktop_notifications = value,
             "confirmClose" => self.confirm_close = value,
             "worktreeWarn" => self.worktree_warn = value,
             "telemetry" => self.telemetry = value,

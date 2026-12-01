@@ -40,7 +40,9 @@ pub struct LiveEngine {
     /// Where "Export activity" writes, so tests never touch the repository.
     export_path: std::path::PathBuf,
     /// Notices produced by status transitions, drained by `tick`.
-    pending_notices: Vec<String>,
+    pending_notices: Vec<Notice>,
+    /// Where OS-level toasts go (injectable in tests).
+    toasts: std::sync::Arc<dyn crate::toasts::ToastSink>,
     /// Keychain used for profile environment variables (injectable in tests).
     keychain: std::sync::Arc<dyn crate::profile_secrets::ProfileSecretStore>,
     manager: SessionManager,
@@ -63,6 +65,12 @@ pub struct LiveEngine {
 }
 
 impl LiveEngine {
+    /// Replaces the desktop-notification sink (tests use a recorder).
+    #[cfg(test)]
+    pub fn set_toast_sink(&mut self, sink: std::sync::Arc<dyn crate::toasts::ToastSink>) {
+        self.toasts = sink;
+    }
+
     /// Opens the real store and registry. Fails only when the store or the
     /// registry cannot be read; the caller falls back to the prototype engine.
     pub fn bootstrap() -> Result<Self, String> {
@@ -111,6 +119,7 @@ impl LiveEngine {
             registry_path,
             export_path: std::path::PathBuf::from("ucal-activity.json"),
             pending_notices: Vec::new(),
+            toasts: std::sync::Arc::new(crate::toasts::SystemToasts),
             keychain: std::sync::Arc::new(crate::profile_secrets::OsKeychainProfileSecretStore),
             manager: SessionManager::default(),
             sessions: Vec::new(),
@@ -564,22 +573,28 @@ impl LiveEngine {
             // Edge-triggered: a notice is for the transition, not the state.
             if mapped != session.view.status {
                 match mapped {
-                    SessionStatus::Waiting => notices.push(format!(
-                        "{} needs input: {}",
-                        agent_names
-                            .get(&session.view.agent)
-                            .cloned()
-                            .unwrap_or_else(|| session.view.agent.clone()),
-                        session.view.title
-                    )),
-                    SessionStatus::Exited => notices.push(format!(
-                        "{} exited: {}",
-                        agent_names
-                            .get(&session.view.agent)
-                            .cloned()
-                            .unwrap_or_else(|| session.view.agent.clone()),
-                        session.view.title
-                    )),
+                    SessionStatus::Waiting => notices.push(Notice {
+                        summary: "Needs input",
+                        body: format!(
+                            "{} needs input: {}",
+                            agent_names
+                                .get(&session.view.agent)
+                                .cloned()
+                                .unwrap_or_else(|| session.view.agent.clone()),
+                            session.view.title
+                        ),
+                    }),
+                    SessionStatus::Exited => notices.push(Notice {
+                        summary: "Exited",
+                        body: format!(
+                            "{} exited: {}",
+                            agent_names
+                                .get(&session.view.agent)
+                                .cloned()
+                                .unwrap_or_else(|| session.view.agent.clone()),
+                            session.view.title
+                        ),
+                    }),
                     _ => {}
                 }
             }
@@ -855,18 +870,22 @@ impl Engine for LiveEngine {
             self.sync_terminals();
         }
         let _ = had_events;
-        // Only real transitions are worth a notice, and only when the user asked
-        // for session notices.
-        let notices = if self.settings.notifications {
-            self.pending_notices
-                .drain(..)
-                .map(EngineEvent::Toast)
+        // Only real transitions are worth a notice. The in-app notice and the
+        // desktop toast are separate switches: either can be on alone.
+        let pending = std::mem::take(&mut self.pending_notices);
+        if self.settings.desktop_notifications {
+            for notice in &pending {
+                self.toasts.show(notice.summary, &notice.body);
+            }
+        }
+        if self.settings.notifications {
+            pending
+                .into_iter()
+                .map(|notice| EngineEvent::Toast(notice.body))
                 .collect()
         } else {
-            self.pending_notices.clear();
             Vec::new()
-        };
-        notices
+        }
     }
 
     fn resize_terminal(&mut self, session: &str, rows: u16, cols: u16) -> bool {
@@ -1168,10 +1187,8 @@ impl Engine for LiveEngine {
                             "Confirmations are always on for stop, remove and cleanup.".into(),
                         )];
                     }
-                    "sounds" => {
-                        return vec![EngineEvent::Error(
-                            "Notification sounds are not available in this build.".into(),
-                        )];
+                    "desktopNotifications" | "sounds" => {
+                        settings.desktop_notifications_enabled = value
                     }
                     "telemetry" => {
                         return vec![EngineEvent::Error(
@@ -1502,6 +1519,14 @@ fn activity_kind(key: &str) -> ActivityKind {
     }
 }
 
+/// One transition worth telling the user about, in the window and on the desktop.
+struct Notice {
+    /// The OS toast title: the transition, not the app name.
+    summary: &'static str,
+    /// The same sentence the in-app notice shows.
+    body: String,
+}
+
 /// Compact, locale-free age label for a persisted event.
 fn relative_time(at_unix: i64, now: i64) -> String {
     let age = now.saturating_sub(at_unix).max(0);
@@ -1517,7 +1542,7 @@ fn settings_from(settings: &AppSettings) -> Settings {
     Settings {
         restore: settings.restore_workspace_on_startup,
         notifications: settings.in_app_notices_enabled,
-        sounds: settings.desktop_notifications_enabled,
+        desktop_notifications: settings.desktop_notifications_enabled,
         // Confirmations are unconditional in this build, not a preference.
         confirm_close: true,
         worktree_warn: settings.git_worktrees_enabled,
@@ -2708,6 +2733,61 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_toast_follows_a_session_exit_only_when_asked() {
+        // The desktop switch is independent of the in-app notice, and off by
+        // default: nothing reaches the OS until the user asks for it.
+        for enabled in [false, true] {
+            let dir = temp_dir(if enabled { "toast-on" } else { "toast-off" });
+            let store = SqliteStore::open(dir.join("test.sqlite3")).unwrap();
+            let registry =
+                AgentRegistry::parse(&shell_agent_toml("quick", "Quick", Some("echo finished")))
+                    .unwrap();
+            let mut engine =
+                LiveEngine::with_registry_path(store, registry, dir.join("agents.toml"));
+            let recorder = std::sync::Arc::new(crate::toasts::RecordingToasts::default());
+            engine.set_toast_sink(recorder.clone());
+            if enabled {
+                engine.dispatch(Command::SetSetting {
+                    key: "desktopNotifications".into(),
+                    value: true,
+                });
+            }
+
+            let project = engine.snapshot().projects[0].id.clone();
+            engine.dispatch(Command::Launch {
+                agent: "quick".into(),
+                project,
+                profile: String::new(),
+                label: "toast me".into(),
+            });
+            assert!(
+                pump_until(&mut engine, |engine| engine
+                    .sessions
+                    .iter()
+                    .any(|session| session.view.status == SessionStatus::Exited)),
+                "the session must finish (enabled: {enabled})"
+            );
+            // Toasts are raised from the notice edges, which `tick` produces.
+            for _ in 0..3 {
+                engine.last_tick = Instant::now() - std::time::Duration::from_millis(50);
+                engine.tick();
+            }
+
+            let shown = recorder.shown();
+            if enabled {
+                assert_eq!(shown.len(), 1, "one toast per transition: {shown:?}");
+                assert_eq!(shown[0].0, "Exited", "the title names the transition");
+                assert!(
+                    shown[0].1.contains("exited") && shown[0].1.contains("toast me"),
+                    "the toast names the agent and the session: {shown:?}"
+                );
+            } else {
+                assert!(shown.is_empty(), "nothing is sent unasked: {shown:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_shipped_default_registry_boots_a_usable_engine() {
         let dir = temp_dir("smoke");
         let store = SqliteStore::open(dir.join("smoke.sqlite3")).unwrap();
@@ -2751,7 +2831,7 @@ mod tests {
         let reopened = engine_at(&dir);
         assert!(!reopened.snapshot().settings.theme);
         // Keys that cannot be honoured say so instead of pretending.
-        for key in ["confirmClose", "sounds", "telemetry"] {
+        for key in ["confirmClose", "telemetry"] {
             let refused = engine.dispatch(Command::SetSetting {
                 key: key.into(),
                 value: true,

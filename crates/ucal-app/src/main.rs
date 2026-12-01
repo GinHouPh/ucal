@@ -18,6 +18,7 @@ mod rail;
 mod terminal;
 mod terminal_input;
 mod theme;
+mod toasts;
 mod widgets;
 
 use crate::actions::Action;

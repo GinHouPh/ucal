@@ -1065,15 +1065,21 @@ mod tests {
             value: false,
         });
         assert!(!engine.snapshot().settings.notifications);
+        // The prototype key still works; the camelCase one is the real name.
         engine.dispatch(Command::SetSetting {
             key: "sounds".into(),
             value: true,
         });
-        assert!(engine.snapshot().settings.sounds);
+        assert!(engine.snapshot().settings.desktop_notifications);
+        engine.dispatch(Command::SetSetting {
+            key: "desktopNotifications".into(),
+            value: false,
+        });
+        assert!(!engine.snapshot().settings.desktop_notifications);
         engine.dispatch(Command::ResetSettings);
         let settings = engine.snapshot().settings;
         assert!(settings.notifications);
-        assert!(!settings.sounds);
+        assert!(!settings.desktop_notifications);
     }
 
     #[test]

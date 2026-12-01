@@ -57,7 +57,7 @@ secrets, worktrees, persistence, notifications, export, and every setting's effe
 | Agent registry + version checks | **Built, disconnected** (`AgentRegistry`, `agent_health.rs`) |
 | Profiles + keychain secrets | **Built, disconnected** (`profile_secrets.rs`, `profile_environment_variables`) |
 | Worktrees + cleanup | **Built, disconnected** (`git_worktree.rs`) |
-| Desktop notifications | **Built, disconnected** (`notify-rust` code was removed with the old UI) |
+| Desktop notifications | **Built and wired** (`toasts.rs` over `notify-rust`, separate from in-app notices) |
 | Terminal input translation (keys, mouse, paste, copy) | **Removed** with the old UI (recoverable from git `HEAD`) |
 | Commands/event bus between UI and engine | **Missing** |
 
@@ -517,6 +517,6 @@ and exits cleanly.
 
 ## 22. What is deliberately not done
 
-- OS desktop notifications (the setting says so), light theme (palette unbuilt), worktree/read-only
+- Light theme (palette unbuilt), worktree/read-only
   profile flags beyond storage (read-only is advisory), profile secret *entry* (reading works),
   scrollback beyond the visible screen, and agent-id renaming (ids are immutable).
