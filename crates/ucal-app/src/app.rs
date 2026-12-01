@@ -601,15 +601,16 @@ mod tests {
     }
 
     fn live_app_at(dir: &std::path::Path) -> AppState {
+        // A shell every supported OS ships, so these tests are not Windows-only.
+        let executable = if cfg!(windows) { "cmd.exe" } else { "sh" };
         let store = ucal_core::SqliteStore::open(dir.join("app.sqlite3")).unwrap();
-        let registry = ucal_core::AgentRegistry::parse(
-            r#"
-[agents.sh]
-name = "Shell"
-executable = "cmd.exe"
+        let registry = ucal_core::AgentRegistry::parse(&format!(
+            "[agents.sh]
+name = \"Shell\"
+executable = \"{executable}\"
 args = []
-"#,
-        )
+"
+        ))
         .unwrap();
         let engine = crate::live_engine::LiveEngine::new(store, registry);
         AppState::new(Box::new(engine), "live")

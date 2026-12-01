@@ -1636,6 +1636,41 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// The engine tests run real processes, so they use a shell every supported
+    /// OS ships: `cmd.exe` on Windows, `sh` everywhere else.
+    fn shell_executable() -> &'static str {
+        if cfg!(windows) {
+            "cmd.exe"
+        } else {
+            "sh"
+        }
+    }
+
+    /// Arguments that run `script` through that shell and finish.
+    fn shell_run(script: &str) -> Vec<String> {
+        let flag = if cfg!(windows) { "/c" } else { "-c" };
+        vec![flag.to_string(), script.to_string()]
+    }
+
+    /// Registry TOML for one agent on the current platform.
+    fn shell_agent_toml(id: &str, name: &str, script: Option<&str>) -> String {
+        let args = match script {
+            Some(script) => {
+                let quoted = shell_run(script)
+                    .iter()
+                    .map(|argument| format!("\"{}\"", argument.replace('"', "")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("[{quoted}]")
+            }
+            None => "[]".to_string(),
+        };
+        format!(
+            "[agents.{id}]\nname = \"{name}\"\nexecutable = \"{}\"\nargs = {args}\n",
+            shell_executable()
+        )
+    }
+
     fn engine_with(config: &str) -> LiveEngine {
         let dir = std::env::temp_dir().join(format!(
             "ucal-live-{}-{}",
@@ -1676,14 +1711,11 @@ mod tests {
 
     #[test]
     fn a_launched_process_fills_its_terminal_grid() {
-        let mut engine = engine_with(
-            r#"
-[agents.shell]
-name = "Shell"
-executable = "cmd.exe"
-args = ["/c", "echo hello-from-pty"]
-"#,
-        );
+        let mut engine = engine_with(&shell_agent_toml(
+            "shell",
+            "Shell",
+            Some("echo hello-from-pty"),
+        ));
         let events = engine.dispatch(Command::Launch {
             agent: "shell".into(),
             project: "p0".into(),
@@ -1704,14 +1736,7 @@ args = ["/c", "echo hello-from-pty"]
 
     #[test]
     fn a_process_that_finishes_reports_exited() {
-        let mut engine = engine_with(
-            r#"
-[agents.shell]
-name = "Shell"
-executable = "cmd.exe"
-args = ["/c", "echo done"]
-"#,
-        );
+        let mut engine = engine_with(&shell_agent_toml("shell", "Shell", Some("echo done")));
         let events = engine.dispatch(Command::Launch {
             agent: "shell".into(),
             project: "p0".into(),
@@ -1745,14 +1770,7 @@ args = ["/c", "echo done"]
 
     #[test]
     fn typing_reaches_a_running_shell() {
-        let mut engine = engine_with(
-            r#"
-[agents.sh]
-name = "Shell"
-executable = "cmd.exe"
-args = []
-"#,
-        );
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None));
         let events = engine.dispatch(Command::Launch {
             agent: "sh".into(),
             project: "p0".into(),
@@ -1776,14 +1794,7 @@ args = []
 
     #[test]
     fn resize_relays_the_grid_to_the_process_size() {
-        let mut engine = engine_with(
-            r#"
-[agents.sh]
-name = "Shell"
-executable = "cmd.exe"
-args = []
-"#,
-        );
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None));
         let events = engine.dispatch(Command::Launch {
             agent: "sh".into(),
             project: "p0".into(),
@@ -1805,14 +1816,7 @@ args = []
 
     #[test]
     fn launching_an_unknown_agent_or_project_explains_itself() {
-        let mut engine = engine_with(
-            r#"
-[agents.sh]
-name = "Shell"
-executable = "cmd.exe"
-args = []
-"#,
-        );
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None));
         let unknown_agent = engine.dispatch(Command::Launch {
             agent: "ghost".into(),
             project: "p0".into(),
@@ -1832,15 +1836,7 @@ args = []
 
     fn engine_at(dir: &std::path::Path) -> LiveEngine {
         let store = SqliteStore::open(dir.join("test.sqlite3")).unwrap();
-        let registry = AgentRegistry::parse(
-            r#"
-[agents.shell]
-name = "Shell"
-executable = "cmd.exe"
-args = []
-"#,
-        )
-        .unwrap();
+        let registry = AgentRegistry::parse(&shell_agent_toml("shell", "Shell", None)).unwrap();
         LiveEngine::with_registry_path(store, registry, dir.join("agents.toml"))
     }
 
@@ -2092,8 +2088,8 @@ args = []
         let dir = temp_dir("version");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddAgent {
-            name: "Cmd".into(),
-            command: "cmd.exe".into(),
+            name: "Shell".into(),
+            command: shell_executable().into(),
             vendor: String::new(),
             description: String::new(),
         });
@@ -2101,18 +2097,18 @@ args = []
             .snapshot()
             .agents
             .iter()
-            .find(|agent| agent.id == "cmd")
+            .find(|agent| agent.id == "shell")
             .unwrap()
             .version
             .clone();
         assert_eq!(before, "not checked");
-        engine.dispatch(Command::CheckAgent { id: "cmd".into() });
+        engine.dispatch(Command::CheckAgent { id: "shell".into() });
         assert!(pump_until(&mut engine, |engine| {
             engine
                 .snapshot()
                 .agents
                 .iter()
-                .find(|agent| agent.id == "cmd")
+                .find(|agent| agent.id == "shell")
                 .map(|agent| agent.version != "not checked")
                 .unwrap_or(false)
         }));
@@ -2207,7 +2203,7 @@ args = []
         // Give the profile arguments and point it at the same workspace.
         let stored = engine.store.list_profiles().unwrap();
         let mut definition = stored[0].definition.clone();
-        definition.extra_args = vec!["/c".into(), "echo from-the-profile".into()];
+        definition.extra_args = shell_run("echo from-the-profile");
         engine
             .store
             .update_profile(stored[0].id, &definition)
@@ -2247,7 +2243,12 @@ args = []
         // Declare one environment variable whose secret lives in the keychain.
         let stored = engine.store.list_profiles().unwrap();
         let mut definition = stored[0].definition.clone();
-        definition.extra_args = vec!["/c".into(), "echo token=%UCAL_TEST_TOKEN%".into()];
+        let probe = if cfg!(windows) {
+            "echo token=%UCAL_TEST_TOKEN%"
+        } else {
+            "echo token=$UCAL_TEST_TOKEN"
+        };
+        definition.extra_args = shell_run(probe);
         definition.environment_variables = vec![ucal_core::ProfileEnvironmentVariable {
             name: "UCAL_TEST_TOKEN".into(),
             secret_id: "secret-token".into(),
@@ -2355,7 +2356,7 @@ args = []
         let profile = engine.snapshot().profiles[0].clone();
         let stored = engine.store.list_profiles().unwrap();
         let mut definition = stored[0].definition.clone();
-        definition.extra_args = vec!["/c".into(), "echo selected-profile".into()];
+        definition.extra_args = shell_run("echo selected-profile");
         engine
             .store
             .update_profile(stored[0].id, &definition)
@@ -2647,15 +2648,9 @@ args = []
         let dir = temp_dir("notices");
         // An agent that finishes immediately, so the transition is deterministic.
         let store = SqliteStore::open(dir.join("test.sqlite3")).unwrap();
-        let registry = AgentRegistry::parse(
-            r#"
-[agents.quick]
-name = "Quick"
-executable = "cmd.exe"
-args = ["/c", "echo finished"]
-"#,
-        )
-        .unwrap();
+        let registry =
+            AgentRegistry::parse(&shell_agent_toml("quick", "Quick", Some("echo finished")))
+                .unwrap();
         let mut engine = LiveEngine::with_registry_path(store, registry, dir.join("agents.toml"));
 
         let project = engine.snapshot().projects[0].id.clone();
@@ -2770,14 +2765,7 @@ args = ["/c", "echo finished"]
 
     #[test]
     fn the_projection_never_leaks_core_ids_or_types() {
-        let engine = engine_with(
-            r#"
-[agents.sh]
-name = "Shell"
-executable = "cmd.exe"
-args = []
-"#,
-        );
+        let engine = engine_with(&shell_agent_toml("sh", "Shell", None));
         let snapshot = engine.snapshot();
         assert_eq!(snapshot.agents.len(), 1);
         assert_eq!(snapshot.agents[0].id, "sh");
