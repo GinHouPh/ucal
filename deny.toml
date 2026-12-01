@@ -1,11 +1,58 @@
-# Dependency policy for `cargo deny check advisories` in CI.
+# Dependency policy for `cargo deny check` in CI.
 #
-# A vulnerability advisory fails the build. Unmaintained-crate notices do not:
-# the current five (paste, ttf-parser, zbus_names, zvariant, zvariant_derive)
-# arrive transitively through egui and the desktop notification/keychain stack,
-# and RustSec reports "no fixed upgrade is available" for all of them, so there
-# is nothing to act on from here.
+# Advisories: a vulnerability fails the build. Unmaintained-crate notices do
+# not — the current five (paste, ttf-parser, zbus_names, zvariant,
+# zvariant_derive) arrive transitively through egui and the notification /
+# keychain stack, and RustSec reports "no fixed upgrade is available" for all
+# of them, so there is nothing to act on from here.
 [advisories]
 version = 2
 yanked = "warn"
 ignore = []
+
+# Licenses: everything below is permissive and OSI-approved. Two entries need a
+# note.
+#   LGPL-2.1-or-later (r-efi): a UEFI target shim pulled in by getrandom; it is
+#     not compiled into the binaries this workspace builds.
+#   BSL-1.0 (clipboard-win, error-code): Boost, permissive.
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+# The two workspace crates are unpublished and deliberately carry no license
+# field yet; picking one is a decision for the project owner.
+private = { ignore = true }
+
+[bans]
+# A second copy of a crate is a warning, not an error: the duplicates today
+# (windows-sys, toml, rustix, hashbrown, thiserror) are pinned by egui, rusqlite
+# and keyring, and cannot be deduplicated from here.
+multiple-versions = "warn"
+# A workspace member referenced only by path is not a wildcard on crates.io.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -52,13 +52,11 @@ jobs:
       - name: Build
         run: cargo build --workspace
 
-  advisories:
-    name: advisories
+  dependencies:
+    name: dependency policy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # RustSec against the committed lockfile. Vulnerabilities fail the job;
-      # unmaintained-crate notices for transitive dependencies do not.
+      # Advisories, licenses, bans and sources against the committed lockfile.
+      # deny.toml explains which findings are fatal and why the rest are not.
       - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories
