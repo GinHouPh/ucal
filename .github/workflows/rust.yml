@@ -51,3 +51,14 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build
         run: cargo build --workspace
+
+  advisories:
+    name: advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # RustSec against the committed lockfile. Vulnerabilities fail the job;
+      # unmaintained-crate notices for transitive dependencies do not.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories

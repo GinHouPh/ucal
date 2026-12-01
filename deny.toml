@@ -1,0 +1,11 @@
+# Dependency policy for `cargo deny check advisories` in CI.
+#
+# A vulnerability advisory fails the build. Unmaintained-crate notices do not:
+# the current five (paste, ttf-parser, zbus_names, zvariant, zvariant_derive)
+# arrive transitively through egui and the desktop notification/keychain stack,
+# and RustSec reports "no fixed upgrade is available" for all of them, so there
+# is nothing to act on from here.
+[advisories]
+version = 2
+yanked = "warn"
+ignore = []
