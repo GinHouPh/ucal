@@ -2205,19 +2205,31 @@ impl PtySession {
             .context("failed to resize PTY")
     }
 
+    /// Drains one event. A finished job is reported exactly once: the child is
+    /// reaped and dropped when its exit status is handed out.
+    ///
+    /// On Unix the reader thread sees EOF as soon as the child exits and closes
+    /// the channel, so `Disconnected` is a normal way to learn about an exit.
+    /// Treating it as a failure used to make a clean `sh -c` finish look like an
+    /// engine error.
     pub fn try_recv(&self) -> Result<Option<SessionEvent>, TryRecvError> {
         match self.events.try_recv() {
             Ok(event) => Ok(Some(event)),
-            Err(TryRecvError::Empty) => {
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => {
                 let mut slot = self.child.lock().unwrap();
-                if let Some(child) = slot.as_mut() {
-                    if let Ok(Some(status)) = child.try_wait() {
-                        return Ok(Some(SessionEvent::Exited(status)));
+                let Some(child) = slot.as_mut() else {
+                    return Ok(None);
+                };
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        slot.take();
+                        Ok(Some(SessionEvent::Exited(status)))
                     }
+                    // Still running (or not reaped yet): nothing to report now.
+                    Ok(None) => Ok(None),
+                    Err(_) => Err(TryRecvError::Disconnected),
                 }
-                Ok(None)
             }
-            Err(error) => Err(error),
         }
     }
 
