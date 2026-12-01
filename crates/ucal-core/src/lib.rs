@@ -80,6 +80,12 @@ pub fn prepare_session_worktree(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileDefinition {
     pub name: String,
+    /// Free-text note shown in the profile list (optional, stored as given).
+    pub description: String,
+    /// Launch in a fresh git worktree instead of the shared checkout.
+    pub worktree: bool,
+    /// Advisory: the profile is meant for read-only work.
+    pub readonly: bool,
     pub agent_id: String,
     pub extra_args: Vec<String>,
     pub project_path: Option<String>,
@@ -102,12 +108,19 @@ pub struct StoredProfile {
 pub struct AgentDefinition {
     pub name: String,
     pub executable: String,
+    /// Users can switch an agent off without deleting its configuration.
+    #[serde(default = "enabled_by_default")]
+    pub enabled: bool,
     #[serde(default)]
     pub args: Vec<String>,
     #[serde(default)]
     pub version_check: Option<Vec<String>>,
     #[serde(default)]
     pub waiting_for_input: Vec<String>,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -180,6 +193,81 @@ impl AgentRegistry {
             }
         }
         Ok(Self { agents })
+    }
+
+    /// Validates one entry the same way `parse` validates a whole file.
+    fn validate_entry(id: &str, agent: &AgentDefinition) -> Result<()> {
+        if id.trim().is_empty() {
+            anyhow::bail!("agent id cannot be empty");
+        }
+        if id.contains(['.', ' ', '\t', '\n', '\r']) {
+            anyhow::bail!("agent id cannot contain dots or whitespace");
+        }
+        if agent.name.trim().is_empty() {
+            anyhow::bail!("agent '{id}' name cannot be empty");
+        }
+        if agent.executable.trim().is_empty() {
+            anyhow::bail!("agent '{id}' executable cannot be empty");
+        }
+        if agent.executable.trim().contains(['\n', '\r']) {
+            anyhow::bail!("agent '{id}' executable contains a line break");
+        }
+        if agent
+            .waiting_for_input
+            .iter()
+            .any(|pattern| pattern.trim().is_empty())
+        {
+            anyhow::bail!("agent '{id}' has an empty waiting_for_input pattern");
+        }
+        Ok(())
+    }
+
+    /// Adds or replaces one agent and writes `agents.toml` atomically.
+    ///
+    /// The file is re-parsed before it is written, so a rejected edit can never
+    /// leave an unreadable registry behind.
+    pub fn upsert(&mut self, id: &str, agent: AgentDefinition) -> Result<()> {
+        let path = Self::config_path()?;
+        self.upsert_into(id, agent, &path)
+    }
+
+    /// `upsert` against an explicit configuration file.
+    pub fn upsert_into(&mut self, id: &str, agent: AgentDefinition, path: &Path) -> Result<()> {
+        let id = id.trim();
+        Self::validate_entry(id, &agent)?;
+        let mut agents: HashMap<String, AgentDefinition> = self.agents.iter().cloned().collect();
+        agents.insert(id.to_string(), agent);
+        let candidate = Self {
+            agents: {
+                let mut entries: Vec<_> = agents.into_iter().collect();
+                entries.sort_by(|left, right| left.0.cmp(&right.0));
+                entries
+            },
+        };
+        candidate.save_to(path)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Writes the registry to its configuration file.
+    pub fn save(&self) -> Result<()> {
+        self.save_to(&Self::config_path()?)
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
+        let file = AgentConfigFile {
+            agents: self.agents.iter().cloned().collect(),
+        };
+        let text = toml::to_string(&file).context("failed to serialize the agent registry")?;
+        // Round-trip first: never persist something this code cannot read back.
+        Self::parse(&text).context("refusing to write an unreadable agent registry")?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let temporary = path.with_extension("toml.tmp");
+        std::fs::write(&temporary, text)?;
+        std::fs::rename(&temporary, path)?;
+        Ok(())
     }
 
     pub fn prepare_launch(&self, id: &str, project_dir: &str) -> Result<SessionMetadata> {
@@ -260,7 +348,9 @@ pub fn executable_available(executable: &str) -> bool {
     false
 }
 
-fn default_agent_config() -> &'static str {
+/// The registry written on first run. Public so a smoke test can boot the app
+/// from exactly the configuration a new user gets.
+pub fn default_agent_config() -> &'static str {
     r#"[agents.claude-code]
 name = "Claude Code"
 executable = "claude"
@@ -406,6 +496,26 @@ impl PersistedSessionStatus {
     }
 }
 
+/// Filter for the persisted activity feed. Empty strings mean "any".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityQuery {
+    pub kind: String,
+    pub project: String,
+    pub search: String,
+    pub limit: usize,
+}
+
+/// One activity event as persisted. Text is a summary line, never terminal output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredActivity {
+    pub id: i64,
+    pub kind: String,
+    pub agent: String,
+    pub project: String,
+    pub message: String,
+    pub at_unix: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSession {
     pub id: i64,
@@ -484,6 +594,9 @@ pub fn validate_profile_definition(profile: &ProfileDefinition) -> Result<Profil
         });
     Ok(ProfileDefinition {
         name: name.to_string(),
+        description: profile.description.trim().to_string(),
+        worktree: profile.worktree,
+        readonly: profile.readonly,
         agent_id: agent_id.to_string(),
         extra_args: profile.extra_args.clone(),
         project_path,
@@ -551,7 +664,15 @@ impl SqliteStore {
                  worktree_removed INTEGER NOT NULL DEFAULT 0
                      CHECK (worktree_removed IN (0, 1))
              );
-             CREATE INDEX IF NOT EXISTS sessions_status_idx ON sessions(status);",
+             CREATE INDEX IF NOT EXISTS sessions_status_idx ON sessions(status);
+             CREATE TABLE IF NOT EXISTS activity (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 kind TEXT NOT NULL,
+                 agent TEXT NOT NULL,
+                 project TEXT NOT NULL,
+                 message TEXT NOT NULL,
+                 at_unix INTEGER NOT NULL
+             );",
         )?;
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS projects (
@@ -569,7 +690,10 @@ impl SqliteStore {
                  name TEXT NOT NULL UNIQUE,
                  agent_id TEXT NOT NULL,
                  extra_args_json TEXT NOT NULL,
-                 project_path TEXT
+                 project_path TEXT,
+                 description TEXT NOT NULL DEFAULT '',
+                 worktree INTEGER NOT NULL DEFAULT 0 CHECK (worktree IN (0, 1)),
+                 readonly INTEGER NOT NULL DEFAULT 0 CHECK (readonly IN (0, 1))
              );
              CREATE INDEX IF NOT EXISTS profiles_agent_idx ON profiles(agent_id);",
         )?;
@@ -682,6 +806,28 @@ impl SqliteStore {
             connection
                 .execute_batch("ALTER TABLE app_state ADD COLUMN selected_profile_id INTEGER;")?;
         }
+        let profile_columns: Vec<String> = {
+            let mut statement = connection.prepare("PRAGMA table_info(profiles)")?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if !profile_columns.iter().any(|name| name == "worktree") {
+            connection.execute_batch(
+                "ALTER TABLE profiles ADD COLUMN worktree INTEGER NOT NULL DEFAULT 0
+                     CHECK (worktree IN (0, 1));",
+            )?;
+        }
+        if !profile_columns.iter().any(|name| name == "readonly") {
+            connection.execute_batch(
+                "ALTER TABLE profiles ADD COLUMN readonly INTEGER NOT NULL DEFAULT 0
+                     CHECK (readonly IN (0, 1));",
+            )?;
+        }
+        if !profile_columns.iter().any(|name| name == "description") {
+            connection.execute_batch(
+                "ALTER TABLE profiles ADD COLUMN description TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
         if !app_state_columns
             .iter()
             .any(|name| name == "git_worktrees_enabled")
@@ -777,9 +923,7 @@ impl SqliteStore {
                 _ => anyhow::bail!("incomplete worktree metadata for persisted session {id}"),
             };
             if worktree.is_none() && worktree_removed {
-                anyhow::bail!(
-                    "session {id} has a removed-worktree flag without worktree metadata"
-                );
+                anyhow::bail!("session {id} has a removed-worktree flag without worktree metadata");
             }
             sessions.push(StoredSession {
                 id,
@@ -819,12 +963,7 @@ impl SqliteStore {
         profile_id: Option<i64>,
     ) -> Result<i64> {
         let args_json = serde_json::to_string(&metadata.args)?;
-        let (
-            worktree_path,
-            worktree_branch,
-            worktree_subdirectory,
-            worktree_removed,
-        ) = metadata
+        let (worktree_path, worktree_branch, worktree_subdirectory, worktree_removed) = metadata
             .worktree
             .as_ref()
             .map(|worktree| {
@@ -866,6 +1005,93 @@ impl SqliteStore {
         if changed != 1 {
             anyhow::bail!("persisted session {id} was not found");
         }
+        Ok(())
+    }
+
+    /// Removes one session row. The caller decides what to do with a live PTY.
+    pub fn delete_session(&mut self, id: i64) -> Result<()> {
+        self.connection.execute(
+            "UPDATE app_state SET selected_session_id = NULL WHERE selected_session_id = ?1",
+            params![id],
+        )?;
+        let changed = self
+            .connection
+            .execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        if changed != 1 {
+            anyhow::bail!("persisted session {id} was not found");
+        }
+        Ok(())
+    }
+
+    /// Records one activity event. Terminal content is never part of it.
+    pub fn insert_activity(
+        &mut self,
+        kind: &str,
+        agent: &str,
+        project: &str,
+        message: &str,
+        at_unix: i64,
+    ) -> Result<i64> {
+        self.connection.execute(
+            "INSERT INTO activity (kind, agent, project, message, at_unix)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![kind, agent, project, message, at_unix],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    /// Newest first, capped so the list stays a feed rather than a log.
+    pub fn list_activities(&self, limit: usize) -> Result<Vec<StoredActivity>> {
+        self.query_activities(&ActivityQuery {
+            limit,
+            ..ActivityQuery::default()
+        })
+    }
+
+    /// Newest first, narrowed in SQL so filters do not depend on how much is
+    /// kept in memory. An empty field means "no constraint on that column".
+    ///
+    /// The search box matches agent, project and message. `%` and `_` inside a
+    /// query behave as SQL wildcards; that is documented rather than escaped so
+    /// the query stays readable.
+    pub fn query_activities(&self, query: &ActivityQuery) -> Result<Vec<StoredActivity>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, kind, agent, project, message, at_unix
+             FROM activity
+             WHERE (?1 = '' OR kind = ?1)
+               AND (?2 = '' OR project = ?2)
+               AND (
+                    ?3 = ''
+                    OR agent LIKE ?3
+                    OR project LIKE ?3
+                    OR message LIKE ?3
+               )
+             ORDER BY id DESC
+             LIMIT ?4",
+        )?;
+        let like = if query.search.trim().is_empty() {
+            String::new()
+        } else {
+            format!("%{}%", query.search.trim())
+        };
+        let rows = statement.query_map(
+            params![query.kind, query.project, like, query.limit as i64],
+            |row| {
+                Ok(StoredActivity {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    agent: row.get(2)?,
+                    project: row.get(3)?,
+                    message: row.get(4)?,
+                    at_unix: row.get(5)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn clear_activities(&mut self) -> Result<()> {
+        self.connection.execute("DELETE FROM activity", [])?;
         Ok(())
     }
 
@@ -1046,7 +1272,8 @@ impl SqliteStore {
 
     pub fn list_profiles(&self) -> Result<Vec<StoredProfile>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, agent_id, extra_args_json, project_path
+            "SELECT id, name, agent_id, extra_args_json, project_path, description,
+                    worktree, readonly
              FROM profiles ORDER BY name COLLATE NOCASE, id",
         )?;
         let rows = statement
@@ -1057,12 +1284,15 @@ impl SqliteStore {
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)? != 0,
+                    row.get::<_, i64>(7)? != 0,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(statement);
         let mut profiles = Vec::new();
-        for (id, name, agent_id, args_json, project_path) in rows {
+        for (id, name, agent_id, args_json, project_path, description, worktree, readonly) in rows {
             let environment_variables = {
                 let mut statement = self.connection.prepare(
                     "SELECT name, secret_id
@@ -1081,6 +1311,9 @@ impl SqliteStore {
                 id,
                 definition: ProfileDefinition {
                     name,
+                    description,
+                    worktree,
+                    readonly,
                     agent_id,
                     extra_args: serde_json::from_str(&args_json)
                         .with_context(|| format!("invalid extra_args_json for profile {id}"))?,
@@ -1097,13 +1330,17 @@ impl SqliteStore {
         let extra_args_json = serde_json::to_string(&profile.extra_args)?;
         let transaction = self.connection.transaction()?;
         transaction.execute(
-            "INSERT INTO profiles (name, agent_id, extra_args_json, project_path)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO profiles
+                 (name, description, agent_id, extra_args_json, project_path, worktree, readonly)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 profile.name,
+                profile.description,
                 profile.agent_id,
                 extra_args_json,
-                profile.project_path
+                profile.project_path,
+                profile.worktree as i64,
+                profile.readonly as i64
             ],
         )?;
         let id = transaction.last_insert_rowid();
@@ -1131,10 +1368,14 @@ impl SqliteStore {
         };
         let changed = transaction.execute(
             "UPDATE profiles
-             SET name = ?1, agent_id = ?2, extra_args_json = ?3, project_path = ?4
-             WHERE id = ?5",
+             SET name = ?1, description = ?2, worktree = ?3, readonly = ?4, agent_id = ?5,
+                 extra_args_json = ?6, project_path = ?7
+             WHERE id = ?8",
             params![
                 profile.name,
+                profile.description,
+                profile.worktree as i64,
+                profile.readonly as i64,
                 profile.agent_id,
                 extra_args_json,
                 profile.project_path,
@@ -1989,6 +2230,19 @@ impl PtySession {
     }
 }
 
+/// Removes a test's temporary root. Windows can keep a directory locked for a
+/// moment after the child that used it exits, so retry briefly and never panic
+/// on cleanup: the assertions in these tests are about process behaviour.
+#[cfg(test)]
+fn remove_test_root(root: &std::path::Path) {
+    for _ in 0..25 {
+        match std::fs::remove_dir_all(root) {
+            Ok(()) => return,
+            Err(_) => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2036,7 +2290,7 @@ mod tests {
         assert!(result.is_err());
         assert!(metadata.worktree.is_none());
         assert_eq!(metadata.working_directory(), project);
-        std::fs::remove_dir_all(root).unwrap();
+        remove_test_root(&root);
     }
 
     #[test]
@@ -2061,7 +2315,7 @@ mod tests {
         .unwrap();
         assert!(metadata.worktree.is_none());
         assert_eq!(metadata.working_directory(), root);
-        std::fs::remove_dir_all(root).unwrap();
+        remove_test_root(&root);
     }
 
     #[test]
@@ -2209,7 +2463,7 @@ mod tests {
         }
         let started_in_worktree = output.contains(worktree.to_string_lossy().as_ref());
         drop(session);
-        std::fs::remove_dir_all(root).unwrap();
+        remove_test_root(&root);
         assert!(exited, "worktree cwd process did not exit: {output:?}");
         assert!(
             started_in_worktree,
@@ -2520,6 +2774,258 @@ executable = "legacy"
     }
 
     #[test]
+    fn activity_is_persisted_newest_first_and_can_be_cleared() {
+        let dir = std::env::temp_dir().join(format!("ucal-activity-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("activity.sqlite3");
+        let mut store = SqliteStore::open(&database).unwrap();
+        assert!(store.list_activities(50).unwrap().is_empty());
+        store
+            .insert_activity(
+                "launch",
+                "Codex CLI",
+                "opendace",
+                "started a session",
+                1_700_000_000,
+            )
+            .unwrap();
+        store
+            .insert_activity(
+                "complete",
+                "Claude Code",
+                "opendace",
+                "finished a task",
+                1_700_000_100,
+            )
+            .unwrap();
+        let activities = store.list_activities(50).unwrap();
+        assert_eq!(activities.len(), 2);
+        assert_eq!(activities[0].message, "finished a task");
+        assert_eq!(activities[1].agent, "Codex CLI");
+        assert_eq!(store.list_activities(1).unwrap().len(), 1);
+
+        // A second handle sees the same feed, so it survives a restart.
+        let reopened = SqliteStore::open(&database).unwrap();
+        assert_eq!(reopened.list_activities(50).unwrap().len(), 2);
+
+        let mut store = SqliteStore::open(&database).unwrap();
+        store.clear_activities().unwrap();
+        assert!(store.list_activities(50).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn activity_queries_filter_in_sql() {
+        let dir = std::env::temp_dir().join(format!("ucal-activity-query-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = SqliteStore::open(dir.join("query.sqlite3")).unwrap();
+        for (kind, agent, project, message) in [
+            ("launch", "Claude Code", "opendace", "started a session"),
+            ("complete", "Codex CLI", "opendace", "finished the review"),
+            ("launch", "Aider", "streamlify", "started a session"),
+        ] {
+            store
+                .insert_activity(kind, agent, project, message, 1_700_000_000)
+                .unwrap();
+        }
+        let base = ActivityQuery {
+            limit: 50,
+            ..ActivityQuery::default()
+        };
+        assert_eq!(store.query_activities(&base).unwrap().len(), 3);
+
+        let launches = store
+            .query_activities(&ActivityQuery {
+                kind: "launch".into(),
+                ..base.clone()
+            })
+            .unwrap();
+        assert_eq!(launches.len(), 2);
+
+        let project = store
+            .query_activities(&ActivityQuery {
+                project: "streamlify".into(),
+                ..base.clone()
+            })
+            .unwrap();
+        assert_eq!(project.len(), 1);
+        assert_eq!(project[0].agent, "Aider");
+
+        let search = store
+            .query_activities(&ActivityQuery {
+                search: "review".into(),
+                ..base.clone()
+            })
+            .unwrap();
+        assert_eq!(search.len(), 1);
+        assert_eq!(search[0].agent, "Codex CLI");
+
+        // Escaping the SQL wildcard is not promised; plain text matches.
+        assert!(store
+            .query_activities(&ActivityQuery {
+                search: "nobody".into(),
+                ..base.clone()
+            })
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store
+                .query_activities(&ActivityQuery { limit: 1, ..base })
+                .unwrap()
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_session_row_clears_the_selection_reference() {
+        let dir = std::env::temp_dir().join(format!("ucal-delete-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = SqliteStore::open(dir.join("delete.sqlite3")).unwrap();
+        let metadata = SessionMetadata {
+            project_dir: dir.display().to_string(),
+            command: "cmd.exe".into(),
+            args: vec!["/c".into(), "echo hi".into()],
+            worktree: None,
+        };
+        let id = store
+            .insert_session(&metadata, PersistedSessionStatus::Exited, 24, 80)
+            .unwrap();
+        store.select_session(id).unwrap();
+        assert_eq!(store.selected_session_id().unwrap(), Some(id));
+        store.delete_session(id).unwrap();
+        assert!(store.list_sessions().unwrap().is_empty());
+        assert_eq!(store.selected_session_id().unwrap(), None);
+        assert!(
+            store.delete_session(id).is_err(),
+            "deleting twice reports it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profile_flags_and_description_round_trip() {
+        let dir = std::env::temp_dir().join(format!("ucal-profile-flags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = SqliteStore::open(dir.join("flags.sqlite3")).unwrap();
+        let definition = ProfileDefinition {
+            name: "Worktree review".into(),
+            description: "  isolated checkout  ".into(),
+            worktree: true,
+            readonly: true,
+            agent_id: "codex".into(),
+            extra_args: vec!["--sandbox".into()],
+            project_path: None,
+            environment_variables: Vec::new(),
+        };
+        let id = store.create_profile(&definition).unwrap();
+        let stored = store.list_profiles().unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].definition.name, "Worktree review");
+        assert_eq!(stored[0].definition.description, "isolated checkout");
+        assert!(stored[0].definition.worktree);
+        assert!(stored[0].definition.readonly);
+        assert_eq!(
+            stored[0].definition.extra_args,
+            vec!["--sandbox".to_string()]
+        );
+
+        let mut off = stored[0].definition.clone();
+        off.worktree = false;
+        off.readonly = false;
+        store.update_profile(id, &off).unwrap();
+        let stored = store.list_profiles().unwrap();
+        assert!(!stored[0].definition.worktree);
+        assert!(!stored[0].definition.readonly);
+        // The rest of the row survived the update.
+        assert_eq!(stored[0].definition.description, "isolated checkout");
+        assert_eq!(
+            stored[0].definition.extra_args,
+            vec!["--sandbox".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_registry_upsert_round_trips_through_a_readable_file() {
+        let dir = std::env::temp_dir().join(format!("ucal-agents-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agents.toml");
+        let mut registry = AgentRegistry::parse(
+            r#"[agents.claude]
+name = "Claude Code"
+executable = "claude"
+version_check = ["--version"]
+"#,
+        )
+        .unwrap();
+        registry
+            .upsert_into(
+                "local",
+                AgentDefinition {
+                    name: "Local shell".into(),
+                    executable: "cmd.exe".into(),
+                    enabled: true,
+                    args: vec![],
+                    version_check: None,
+                    waiting_for_input: vec![],
+                },
+                &path,
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[agents.local]"), "{text}");
+        assert!(text.contains("name = \"Local shell\""), "{text}");
+        // The file this code wrote is a file it can read back.
+        let reloaded = AgentRegistry::parse(&text).unwrap();
+        assert_eq!(reloaded.agents.len(), 2);
+        assert!(
+            reloaded.agents.iter().all(|(_, agent)| agent.enabled),
+            "enabled defaults to true"
+        );
+
+        // Existing entries keep their settings when another one is added.
+        assert_eq!(
+            reloaded
+                .agents
+                .iter()
+                .find(|(id, _)| id == "claude")
+                .unwrap()
+                .1
+                .version_check,
+            Some(vec!["--version".to_string()])
+        );
+
+        // Invalid entries are refused before anything is written.
+        let before = std::fs::read_to_string(&path).unwrap();
+        for bad in [
+            AgentDefinition {
+                name: String::new(),
+                executable: "cmd.exe".into(),
+                enabled: true,
+                args: vec![],
+                version_check: None,
+                waiting_for_input: vec![],
+            },
+            AgentDefinition {
+                name: "No command".into(),
+                executable: "  ".into(),
+                enabled: true,
+                args: vec![],
+                version_check: None,
+                waiting_for_input: vec![],
+            },
+        ] {
+            assert!(registry.upsert_into("bad", bad, &path).is_err());
+        }
+        assert!(registry
+            .upsert_into("dotted.id", registry.agents[0].1.clone(), &path)
+            .is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
     fn agent_registry_rejects_invalid_toml_and_missing_fields() {
         assert!(AgentRegistry::parse("agents =").is_err());
         assert!(AgentRegistry::parse(
@@ -2653,6 +3159,9 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         let registry = AgentRegistry::parse(config).unwrap();
         let fallback_project = std::env::temp_dir();
         let profile = ProfileDefinition {
+            description: "Review pass".into(),
+            worktree: false,
+            readonly: false,
             name: "Review".into(),
             agent_id: "echo-agent".into(),
             extra_args: vec!["two words".into(), "--literal=; not shell".into()],
@@ -2910,6 +3419,9 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         let _ = std::fs::remove_file(&path);
         let project_path = std::env::temp_dir();
         let profile = ProfileDefinition {
+            description: "Review pass".into(),
+            worktree: false,
+            readonly: false,
             name: "  Review  ".into(),
             agent_id: "codex".into(),
             extra_args: vec!["two words".into(), "--mode=review".into()],
@@ -2956,6 +3468,9 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         );
 
         let updated = ProfileDefinition {
+            description: "Review pass".into(),
+            worktree: false,
+            readonly: false,
             name: "Review with tests".into(),
             agent_id: "codex".into(),
             extra_args: vec!["--tests".into()],

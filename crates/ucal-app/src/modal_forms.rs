@@ -1,0 +1,507 @@
+//! Modal bodies: one form per prototype `openModal` call.
+
+use crate::app::{AppState, Modal, Page};
+use crate::collections::choice_slot;
+use crate::theme::*;
+use crate::widgets::{field_label, input, select, text, wrapped};
+use eframe::egui::{Sense, Ui, Vec2};
+
+/// Two-column option grid laid out on explicit rects (`.choices`).
+fn choice_grid<T>(
+    ui: &mut Ui,
+    items: &[T],
+    height: f32,
+    mut add: impl FnMut(&mut Ui, &T, eframe::egui::Rect),
+) {
+    let gap = 7.0;
+    let width = ui.available_width();
+    let cell = ((width - gap) / 2.0).floor();
+    for chunk in items.chunks(2) {
+        let (row, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        for (index, item) in chunk.iter().enumerate() {
+            let min = eframe::egui::pos2(row.left() + index as f32 * (cell + gap), row.top());
+            let rect = eframe::egui::Rect::from_min_size(min, Vec2::new(cell, height));
+            add(ui, item, rect);
+        }
+        ui.add_space(gap);
+    }
+}
+
+fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    field_label(ui, label);
+    ui.add_space(6.0);
+    add(ui);
+    ui.add_space(13.0);
+}
+
+fn full_input(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str) {
+    let width = ui.available_width();
+    input(ui, id, buffer, hint, width);
+}
+
+fn full_select(
+    ui: &mut Ui,
+    id: &str,
+    current: &str,
+    options: &[(String, String)],
+) -> Option<String> {
+    let width = ui.available_width();
+    select(ui, id, current, options, width)
+}
+
+pub fn body(
+    app: &AppState,
+    ui: &mut Ui,
+    modal: &mut Modal,
+    actions: &mut Vec<crate::actions::Action>,
+) {
+    match modal {
+        Modal::Launch {
+            agent,
+            project,
+            profile,
+            label,
+        } => launch(app, ui, agent, project, profile, label),
+        Modal::AddProject { name, path, branch } => {
+            field(ui, "Project name", |ui| {
+                full_input(ui, "m-project-name", name, "my-project")
+            });
+            field(ui, "Local folder path", |ui| {
+                full_input(ui, "m-project-path", path, "~/work/my-project")
+            });
+            field(ui, "Default branch", |ui| {
+                full_input(ui, "m-project-branch", branch, "main")
+            });
+        }
+        Modal::AddAgent {
+            name,
+            command,
+            vendor,
+            description,
+        } => {
+            field(ui, "Display name", |ui| {
+                full_input(ui, "m-agent-name", name, "My CLI Agent")
+            });
+            field(ui, "Executable command", |ui| {
+                full_input(ui, "m-agent-command", command, "my-agent")
+            });
+            field(ui, "Vendor / publisher", |ui| {
+                full_input(ui, "m-agent-vendor", vendor, "Community")
+            });
+            field(ui, "Description", |ui| {
+                full_input(
+                    ui,
+                    "m-agent-desc",
+                    description,
+                    "What this agent is used for",
+                )
+            });
+        }
+        Modal::AddProfile {
+            name,
+            description,
+            worktree,
+            readonly,
+        } => {
+            field(ui, "Profile name", |ui| {
+                full_input(ui, "m-profile-name", name, "Code review")
+            });
+            field(ui, "Description", |ui| {
+                full_input(
+                    ui,
+                    "m-profile-desc",
+                    description,
+                    "When should this profile be used?",
+                )
+            });
+            field(ui, "Working directory strategy", |ui| {
+                let options = [
+                    ("false".to_string(), "Use project directory".to_string()),
+                    (
+                        "true".to_string(),
+                        "Create isolated git worktree".to_string(),
+                    ),
+                ];
+                let current = if *worktree { "true" } else { "false" };
+                if let Some(value) = full_select(ui, "m-profile-worktree", current, &options) {
+                    *worktree = value == "true";
+                }
+            });
+            field(ui, "Access mode", |ui| {
+                let options = [
+                    ("false".to_string(), "Interactive read/write".to_string()),
+                    ("true".to_string(), "Read-only workflow".to_string()),
+                ];
+                let current = if *readonly { "true" } else { "false" };
+                if let Some(value) = full_select(ui, "m-profile-readonly", current, &options) {
+                    *readonly = value == "true";
+                }
+            });
+        }
+        Modal::SessionDetails { session } => {
+            if let Some(found) = app.session(session).cloned() {
+                detail(ui, "Session", &found.title, true);
+                detail(
+                    ui,
+                    "Agent / project",
+                    &format!(
+                        "{} · {}",
+                        app.agent_name(&found.agent),
+                        app.project_name(&found.project)
+                    ),
+                    false,
+                );
+                detail(ui, "Working branch", &found.branch, false);
+                detail(ui, "Started", &found.started, false);
+                if let Some(worktree) = &found.worktree {
+                    detail(ui, "Worktree", worktree, false);
+                }
+                detail(ui, "Activity summary", &found.detail, false);
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let active = found.status.is_active();
+                    if crate::widgets::button(
+                        ui,
+                        if active {
+                            "Stop session"
+                        } else {
+                            "Restart session"
+                        },
+                        crate::widgets::BtnKind::Ghost,
+                    )
+                    .clicked()
+                    {
+                        actions.push(crate::actions::Action::StopOrRestart(found.id.clone()));
+                    }
+                    if crate::widgets::button(ui, "Remove session", crate::widgets::BtnKind::Ghost)
+                        .clicked()
+                    {
+                        actions.push(crate::actions::Action::DeleteSession(found.id.clone()));
+                    }
+                    if found.worktree.is_some()
+                        && crate::widgets::button(
+                            ui,
+                            "Clean up worktree",
+                            crate::widgets::BtnKind::Ghost,
+                        )
+                        .clicked()
+                    {
+                        actions.push(crate::actions::Action::CleanupWorktree(found.id.clone()));
+                    }
+                });
+            }
+        }
+        Modal::ConfirmStop { session } => {
+            let title = app
+                .session(session)
+                .map(|found| found.title.clone())
+                .unwrap_or_else(|| "this session".into());
+            hint(
+                ui,
+                &format!(
+                    "Stopping {title} ends the running process. Its row stays in the session list and can be relaunched from the store."
+                ),
+            );
+        }
+        Modal::ConfirmDelete { session } => {
+            let title = app
+                .session(session)
+                .map(|found| found.title.clone())
+                .unwrap_or_else(|| "this session".into());
+            hint(
+                ui,
+                &format!(
+                    "Removing {title} deletes its row from the session store. A running process is stopped first; any UCAL-managed worktree stays on disk until you remove it separately."
+                ),
+            );
+        }
+        Modal::ConfirmCleanup { session } => {
+            let path = app
+                .session(session)
+                .and_then(|found| found.worktree.clone())
+                .unwrap_or_else(|| "its managed worktree".into());
+            hint(
+                ui,
+                &format!(
+                    "This deletes the UCAL-managed worktree at {path}. Your shared checkout and its commits are left alone."
+                ),
+            );
+        }
+        Modal::ConfirmCleanupAll { count } => {
+            hint(
+                ui,
+                &format!(
+                    "This deletes the UCAL-managed worktrees of {count} stopped session{}. Shared checkouts and their commits are left alone.",
+                    if *count == 1 { "" } else { "s" }
+                ),
+            );
+        }
+        Modal::ConfirmClearActivity => {
+            hint(
+                ui,
+                "This deletes every stored activity event. Session rows, worktrees and terminal state are untouched.",
+            );
+        }
+        Modal::AgentEdit { name, command, .. } => {
+            field(ui, "Display name", |ui| {
+                full_input(ui, "m-edit-agent-name", name, "")
+            });
+            field(ui, "Executable command", |ui| {
+                full_input(ui, "m-edit-agent-command", command, "")
+            });
+            field(ui, "Version check", |ui| {
+                let width = ui.available_width();
+                let (rect, _) =
+                    ui.allocate_exact_size(Vec2::new(width, 32.0), eframe::egui::Sense::hover());
+                ui.painter().rect(
+                    rect,
+                    cr(7),
+                    INPUT_BG,
+                    eframe::egui::Stroke::new(1.0_f32, LINE),
+                    eframe::egui::StrokeKind::Inside,
+                );
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(format!("{command} --version"), sans(10.0), DIM);
+                let position =
+                    eframe::egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y / 2.0);
+                ui.painter().galley(position, galley, DIM);
+            });
+            hint(
+                ui,
+                "Prototype editor for declarative agent adapter metadata.",
+            );
+        }
+        Modal::ProjectEdit {
+            name, path, branch, ..
+        } => {
+            field(ui, "Project name", |ui| {
+                full_input(ui, "m-edit-project-name", name, "")
+            });
+            field(ui, "Folder path", |ui| {
+                full_input(ui, "m-edit-project-path", path, "")
+            });
+            field(ui, "Branch", |ui| {
+                full_input(ui, "m-edit-project-branch", branch, "")
+            });
+        }
+        Modal::ProfileEdit {
+            name,
+            description,
+            worktree,
+            readonly,
+            ..
+        } => {
+            field(ui, "Profile name", |ui| {
+                full_input(ui, "m-edit-profile-name", name, "")
+            });
+            field(ui, "Description", |ui| {
+                full_input(ui, "m-edit-profile-desc", description, "")
+            });
+            field(ui, "Git worktree", |ui| {
+                let options = [
+                    ("false".to_string(), "Disabled".to_string()),
+                    ("true".to_string(), "Enabled".to_string()),
+                ];
+                if let Some(value) = full_select(
+                    ui,
+                    "m-edit-profile-worktree",
+                    if *worktree { "true" } else { "false" },
+                    &options,
+                ) {
+                    *worktree = value == "true";
+                }
+            });
+            field(ui, "Read only", |ui| {
+                let options = [
+                    ("false".to_string(), "No".to_string()),
+                    ("true".to_string(), "Yes".to_string()),
+                ];
+                if let Some(value) = full_select(
+                    ui,
+                    "m-edit-profile-readonly",
+                    if *readonly { "true" } else { "false" },
+                    &options,
+                ) {
+                    *readonly = value == "true";
+                }
+            });
+        }
+        Modal::QuickSwitch { page } => {
+            let options = [
+                Page::Overview,
+                Page::Sessions,
+                Page::Activity,
+                Page::Agents,
+                Page::Projects,
+                Page::Profiles,
+                Page::Settings,
+            ];
+            field(ui, "Navigate to a workspace area", |ui| {
+                let choices = options.to_vec();
+                choice_grid(ui, &choices, 40.0, |ui, candidate, rect| {
+                    let title = candidate.breadcrumb();
+                    if nav_slot(ui, rect, *page == *candidate, title).clicked() {
+                        *page = *candidate;
+                    }
+                });
+            });
+        }
+        Modal::Help => {
+            shortcut(ui, "Ctrl / Cmd + K", "Quick switch");
+            shortcut(ui, "Ctrl / Cmd + L", "Live canvas");
+            shortcut(ui, "Enter / Esc", "Confirm / close dialog");
+            shortcut(ui, "Click session card", "Focus session");
+            shortcut(ui, "Ctrl / Cmd + Shift + C", "Copy terminal screen");
+            hint(
+                ui,
+                "Keys reach the focused terminal while a session is running. Click a tile to focus it.",
+            );
+        }
+    }
+}
+
+fn launch(
+    app: &AppState,
+    ui: &mut Ui,
+    agent: &mut String,
+    project: &mut String,
+    profile: &mut String,
+    label: &mut String,
+) {
+    let agents = app.launchable_agents();
+    let rows = agents
+        .iter()
+        .map(|entry| {
+            (
+                entry.id.clone(),
+                entry.icon.clone(),
+                entry.style.chip(),
+                entry.name.clone(),
+                format!("{} · {}", entry.vendor, entry.version),
+            )
+        })
+        .collect::<Vec<_>>();
+    field(ui, "Choose agent", |ui| {
+        choice_grid(ui, &rows, 46.0, |ui, row, rect| {
+            let (id, icon, style, name, subtitle) = row;
+            if choice_slot(ui, rect, agent == id, icon, *style, name, subtitle).clicked() {
+                *agent = id.clone();
+            }
+        });
+    });
+    let projects = app
+        .projects()
+        .iter()
+        .map(|project| {
+            (
+                project.id.clone(),
+                format!("{} — {}", project.name, project.path),
+            )
+        })
+        .collect::<Vec<_>>();
+    field(ui, "Project folder", |ui| {
+        if let Some(value) = full_select(ui, "m-launch-project", project, &projects) {
+            *project = value;
+        }
+    });
+    let profiles = app
+        .profiles()
+        .iter()
+        .map(|profile| (profile.id.clone(), profile.name.clone()))
+        .collect::<Vec<_>>();
+    field(ui, "Session profile", |ui| {
+        if let Some(value) = full_select(ui, "m-launch-profile", profile, &profiles) {
+            *profile = value;
+        }
+    });
+    field(ui, "Session label (optional)", |ui| {
+        full_input(
+            ui,
+            "m-launch-label",
+            label,
+            "e.g. Refactor authentication module",
+        )
+    });
+}
+
+fn nav_slot(
+    ui: &mut Ui,
+    rect: eframe::egui::Rect,
+    selected: bool,
+    title: &str,
+) -> eframe::egui::Response {
+    let response = ui.interact(
+        rect,
+        ui.id().with(("nav-choice", title)),
+        eframe::egui::Sense::click(),
+    );
+    let (bg, stroke) = if selected {
+        (
+            CHOICE_SEL_BG,
+            eframe::egui::Stroke::new(1.0_f32, CHOICE_SEL_LINE),
+        )
+    } else {
+        (CHOICE_BG, eframe::egui::Stroke::new(1.0_f32, LINE))
+    };
+    ui.painter()
+        .rect(rect, cr(8), bg, stroke, eframe::egui::StrokeKind::Inside);
+    let inner = rect.shrink2(Vec2::new(9.0, 0.0));
+    ui.scope_builder(
+        eframe::egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(eframe::egui::Layout::left_to_right(
+                eframe::egui::Align::Center,
+            )),
+        |ui| {
+            ui.set_clip_rect(inner);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                text(ui, title.to_string(), sans(11.0), TEXT);
+                ui.add_space(2.0);
+                text(ui, format!("Open {}", title.to_lowercase()), sans(9.0), DIM);
+            });
+        },
+    );
+    response.on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
+}
+
+fn detail(ui: &mut Ui, label: &str, value: &str, strong: bool) {
+    field(ui, label, |ui| {
+        if strong {
+            wrapped(ui, value.to_string(), bold(11.0), TEXT);
+        } else {
+            wrapped(ui, value.to_string(), sans(11.0), MUTED);
+        }
+    });
+}
+
+fn shortcut(ui: &mut Ui, keys: &str, action: &str) {
+    let width = ui.available_width();
+    let response = eframe::egui::Frame::new()
+        .inner_margin(eframe::egui::Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width((width - 32.0).max(80.0));
+            ui.horizontal(|ui| {
+                text(ui, keys.to_string(), bold(11.0), TEXT);
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| {
+                        text(ui, action.to_string(), sans(10.0), MUTED);
+                    },
+                );
+            });
+        })
+        .response;
+    ui.painter().hline(
+        response.rect.x_range(),
+        response.rect.bottom() - 0.5,
+        eframe::egui::Stroke::new(1.0_f32, SETTING_LINE),
+    );
+}
+
+fn hint(ui: &mut Ui, message: &str) {
+    ui.add_space(2.0);
+    wrapped(ui, message, sans(9.0), DIM);
+}

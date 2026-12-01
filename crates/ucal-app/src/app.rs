@@ -1,0 +1,747 @@
+//! In-memory prototype state: mirrors the HTML prototype's `state` object.
+
+use crate::engine::{
+    Activity, Agent, Command, Engine, EngineEvent, Profile, Project, Session, Settings, Snapshot,
+    ViewState,
+};
+use crate::mock_engine::MockEngine;
+use eframe::egui::{self, Rect};
+use std::collections::HashMap;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Sessions,
+    Activity,
+    Agents,
+    Projects,
+    Profiles,
+    Settings,
+    Live,
+}
+
+impl Page {
+    pub fn breadcrumb(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Sessions => "All sessions",
+            Self::Activity => "Activity",
+            Self::Agents => "Agent library",
+            Self::Projects => "Projects",
+            Self::Profiles => "Profiles",
+            Self::Settings => "Settings",
+            Self::Live => "Live sessions",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutMode {
+    SplitV,
+    SplitH,
+    Grid2,
+    Grid4,
+    Grid6,
+    Focus,
+}
+
+impl LayoutMode {
+    /// Parses `LayoutMode::key()` back, for restoring the stored workspace.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.key() == key)
+    }
+
+    pub const ALL: [LayoutMode; 6] = [
+        LayoutMode::SplitV,
+        LayoutMode::SplitH,
+        LayoutMode::Grid2,
+        LayoutMode::Grid4,
+        LayoutMode::Grid6,
+        LayoutMode::Focus,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::SplitV => "splitv",
+            Self::SplitH => "splith",
+            Self::Grid2 => "grid2",
+            Self::Grid4 => "grid4",
+            Self::Grid6 => "grid6",
+            Self::Focus => "focus",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SplitV => "Split 2 · side by side",
+            Self::SplitH => "Split · stacked",
+            Self::Grid2 => "2-up",
+            Self::Grid4 => "2 × 2",
+            Self::Grid6 => "3 × 2",
+            Self::Focus => "Focus",
+        }
+    }
+
+    pub fn columns(self) -> usize {
+        match self {
+            Self::SplitV | Self::Grid2 | Self::Grid4 => 2,
+            Self::SplitH | Self::Focus => 1,
+            Self::Grid6 => 3,
+        }
+    }
+
+    pub fn rows(self) -> usize {
+        match self {
+            Self::SplitV | Self::Grid2 | Self::Focus => 1,
+            Self::SplitH | Self::Grid4 | Self::Grid6 => 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Modal {
+    Launch {
+        agent: String,
+        project: String,
+        profile: String,
+        label: String,
+    },
+    AddProject {
+        name: String,
+        path: String,
+        branch: String,
+    },
+    AddAgent {
+        name: String,
+        command: String,
+        vendor: String,
+        description: String,
+    },
+    AddProfile {
+        name: String,
+        description: String,
+        worktree: bool,
+        readonly: bool,
+    },
+    SessionDetails {
+        session: String,
+    },
+    /// Stopping a live process kills the running agent, so it asks first.
+    ConfirmStop {
+        session: String,
+    },
+    ConfirmDelete {
+        session: String,
+    },
+    ConfirmCleanup {
+        session: String,
+    },
+    ConfirmCleanupAll {
+        count: usize,
+    },
+    ConfirmClearActivity,
+    AgentEdit {
+        id: String,
+        name: String,
+        command: String,
+    },
+    ProjectEdit {
+        id: String,
+        name: String,
+        path: String,
+        branch: String,
+    },
+    ProfileEdit {
+        id: String,
+        name: String,
+        description: String,
+        worktree: bool,
+        readonly: bool,
+    },
+    QuickSwitch {
+        page: Page,
+    },
+    Help,
+}
+
+impl Modal {
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::Launch { .. } => "Launch an agent",
+            Self::AddProject { .. } => "Add project workspace",
+            Self::AddAgent { .. } => "Register a CLI agent",
+            Self::AddProfile { .. } => "Create session profile",
+            Self::SessionDetails { .. } => "Session details",
+            Self::ConfirmStop { .. } => "Stop this session?",
+            Self::ConfirmDelete { .. } => "Remove this session?",
+            Self::ConfirmCleanup { .. } => "Remove the worktree?",
+            Self::ConfirmCleanupAll { .. } => "Remove finished worktrees?",
+            Self::ConfirmClearActivity => "Clear the activity history?",
+            Self::AgentEdit { .. } => "Configure agent",
+            Self::ProjectEdit { .. } => "Edit project",
+            Self::ProfileEdit { .. } => "Edit profile",
+            Self::QuickSwitch { .. } => "Quick switch",
+            Self::Help => "Keyboard shortcuts",
+        }
+    }
+
+    pub fn confirm_label(&self) -> &'static str {
+        match self {
+            Self::Launch { .. } => "Create session ↗",
+            Self::AddProject { .. } => "Add project",
+            Self::AddAgent { .. } => "Register agent",
+            Self::AddProfile { .. } => "Save profile",
+            Self::SessionDetails { .. } | Self::Help => "Close",
+            Self::ConfirmStop { .. } => "Stop session",
+            Self::ConfirmDelete { .. } => "Remove session",
+            Self::ConfirmCleanup { .. } => "Remove worktree",
+            Self::ConfirmCleanupAll { .. } => "Remove worktrees",
+            Self::ConfirmClearActivity => "Clear history",
+            Self::AgentEdit { .. } => "Save changes",
+            Self::ProjectEdit { .. } => "Save project",
+            Self::ProfileEdit { .. } => "Save profile",
+            Self::QuickSwitch { .. } => "Open selected",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub message: String,
+    pub shown_at: Instant,
+}
+
+pub struct AppState {
+    pub page: Page,
+    pub sidebar_collapsed: bool,
+    pub status_filter: String,
+    pub project_filter: String,
+    pub query: String,
+    pub selected_session: String,
+    pub selected_project: String,
+    pub live_project: String,
+    pub layout_mode: LayoutMode,
+    pub maximized_session: Option<String>,
+    pub quick_project: String,
+    pub quick_agent: String,
+    pub broadcast_text: String,
+    /// Sessions the next broadcast goes to; empty means "every active session".
+    pub broadcast_targets: Vec<String>,
+    pub activity_search: String,
+    pub activity_type: String,
+    pub activity_project: String,
+    pub modal: Option<Modal>,
+    pub toast: Option<Toast>,
+    /// Tile the keyboard and mouse are routed to (the maximized tile by default).
+    pub focused_tile: Option<String>,
+    /// Terminal surface rects painted this frame, keyed by session id, plus the
+    /// cell metrics they were painted with. Input coordinates are resolved here.
+    pub tile_surfaces: HashMap<String, (Rect, f32, f32)>,
+    pub mouse_buttons_down: u8,
+    pub mouse_wheel_remainder: f32,
+    /// Which engine is running, shown in the rail footer.
+    pub engine_label: &'static str,
+    /// Last view state handed to the engine, so writes happen only on change.
+    saved_view: ViewState,
+    saved_activity_filter: crate::engine::ActivityFilter,
+    engine: Box<dyn Engine>,
+    pub snapshot: Snapshot,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new(Box::new(MockEngine::new()), "prototype")
+    }
+}
+
+impl AppState {
+    /// Opens the live engine (real PTYs) and starts the app on it.
+    pub fn live() -> Result<Self, String> {
+        let engine = crate::live_engine::LiveEngine::bootstrap()?;
+        Ok(Self::new(Box::new(engine), "live"))
+    }
+
+    fn new(engine: Box<dyn Engine>, engine_label: &'static str) -> Self {
+        let snapshot = engine.snapshot();
+        Self {
+            page: Page::Overview,
+            sidebar_collapsed: false,
+            status_filter: "all".into(),
+            project_filter: "all".into(),
+            query: String::new(),
+            // Selections come from the projection, so a live engine opens on a
+            // real project and a real agent instead of prototype ids.
+            selected_session: snapshot
+                .sessions
+                .first()
+                .map(|session| session.id.clone())
+                .unwrap_or_default(),
+            selected_project: snapshot
+                .projects
+                .first()
+                .map(|project| project.id.clone())
+                .unwrap_or_default(),
+            live_project: snapshot
+                .projects
+                .first()
+                .map(|project| project.id.clone())
+                .unwrap_or_default(),
+            layout_mode: snapshot
+                .restore
+                .layout
+                .as_deref()
+                .and_then(LayoutMode::from_key)
+                .unwrap_or(LayoutMode::Grid2),
+            maximized_session: None,
+            quick_project: snapshot
+                .projects
+                .first()
+                .map(|project| project.id.clone())
+                .unwrap_or_default(),
+            quick_agent: snapshot
+                .launchable_agents()
+                .first()
+                .map(|agent| agent.id.clone())
+                .unwrap_or_default(),
+            broadcast_text: String::new(),
+            broadcast_targets: Vec::new(),
+            activity_search: String::new(),
+            activity_type: "all".into(),
+            activity_project: "all".into(),
+            modal: None,
+            toast: None,
+            focused_tile: None,
+            tile_surfaces: HashMap::new(),
+            mouse_buttons_down: 0,
+            mouse_wheel_remainder: 0.0,
+            engine_label,
+            saved_view: ViewState::default(),
+            saved_activity_filter: crate::engine::ActivityFilter::default(),
+            engine,
+            snapshot,
+        }
+    }
+}
+
+impl AppState {
+    /// True when the engine owns real PTY sessions (and a store on disk).
+    pub fn is_live(&self) -> bool {
+        self.engine_label == "live"
+    }
+
+    // ---- Snapshot projection -------------------------------------------------
+    // The engine owns domain state; the UI reads this projection and sends
+    // commands. These accessors keep page code free of engine details.
+
+    pub fn projects(&self) -> &[Project] {
+        &self.snapshot.projects
+    }
+
+    pub fn agents(&self) -> &[Agent] {
+        &self.snapshot.agents
+    }
+
+    pub fn activities(&self) -> &[Activity] {
+        &self.snapshot.activities
+    }
+
+    pub fn profiles(&self) -> &[Profile] {
+        &self.snapshot.profiles
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.snapshot.settings
+    }
+
+    pub fn agent(&self, id: &str) -> Option<&Agent> {
+        self.snapshot.agent(id)
+    }
+
+    pub fn project(&self, id: &str) -> Option<&Project> {
+        self.snapshot.project(id)
+    }
+
+    /// Every projected session, live or restored.
+    pub fn sessions(&self) -> &[Session] {
+        &self.snapshot.sessions
+    }
+
+    pub fn session(&self, id: &str) -> Option<&Session> {
+        self.snapshot.session(id)
+    }
+
+    pub fn agent_name(&self, id: &str) -> String {
+        self.snapshot.agent_name(id)
+    }
+
+    pub fn project_name(&self, id: &str) -> String {
+        self.snapshot.project_name(id)
+    }
+
+    pub fn launchable_agents(&self) -> Vec<&Agent> {
+        self.snapshot.launchable_agents()
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.snapshot.active_count()
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.snapshot.running_count()
+    }
+
+    pub fn waiting_count(&self) -> usize {
+        self.snapshot.waiting_count()
+    }
+
+    pub fn missing_agent_count(&self) -> usize {
+        self.snapshot.missing_agent_count()
+    }
+
+    pub fn available_agent_count(&self) -> usize {
+        self.snapshot.available_agent_count()
+    }
+
+    pub fn project_session_count(&self, project_id: &str) -> usize {
+        self.snapshot.project_session_count(project_id)
+    }
+
+    /// Sessions of the selected project, capped at four (`renderOverview`).
+    pub fn overview_sessions(&self) -> Vec<&Session> {
+        self.snapshot.project_sessions(&self.selected_project)
+    }
+
+    pub fn focused_session(&self) -> Option<&Session> {
+        self.snapshot.focused(&self.selected_session)
+    }
+
+    /// `renderSessions` filtering: status + project + case-insensitive text.
+    pub fn filtered_sessions(&self) -> Vec<&Session> {
+        self.snapshot
+            .filter_sessions(&self.status_filter, &self.project_filter, &self.query)
+    }
+
+    pub fn filtered_activities(&self) -> Vec<&Activity> {
+        self.snapshot.filter_activities(
+            &self.activity_type,
+            &self.activity_project,
+            &self.activity_search,
+        )
+    }
+
+    pub fn live_sessions(&self) -> Vec<&Session> {
+        self.snapshot
+            .live_sessions(&self.live_project, self.maximized_session.as_deref())
+    }
+
+    // ---- Commands ------------------------------------------------------------
+
+    /// Sends one command to the engine and refreshes the projection.
+    /// Tells the engine how many terminal cells a surface can show. Cheap when
+    /// nothing changed: the engine answers `false` and nothing is re-projected,
+    /// so this is safe to call every frame.
+    pub fn resize_terminal(&mut self, session: &str, rows: u16, cols: u16) {
+        if self.engine.resize_terminal(session, rows, cols) {
+            self.refresh();
+        }
+    }
+
+    pub fn dispatch(&mut self, command: Command) -> Vec<EngineEvent> {
+        let events = self.engine.dispatch(command);
+        self.refresh();
+        for event in &events {
+            self.handle_event(event);
+        }
+        events
+    }
+
+    // ---- Terminal input ------------------------------------------------------
+
+    /// Session that should receive keystrokes: only the focused tile of a live,
+    /// running session, and never while a dialog owns the keyboard.
+    pub fn input_target(&self) -> Option<String> {
+        if self.page != Page::Live || self.modal.is_some() {
+            return None;
+        }
+        let id = self.focused_tile.as_deref()?;
+        let session = self.snapshot.session(id)?;
+        if !session.status.is_active() {
+            return None;
+        }
+        self.snapshot.terminal(id).map(|_| session.id.clone())
+    }
+
+    /// Routes this frame's events to the focused terminal. Called once per
+    /// frame after the pages are painted, so it sees the surfaces of this frame.
+    pub fn pump_terminal_input(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.input_target() else {
+            return;
+        };
+        let Some(grid) = self.snapshot.terminal(&id).cloned() else {
+            return;
+        };
+        let events = ctx.input(|input| input.events.clone());
+        let modifiers = ctx.input(|input| input.modifiers);
+        let actions = crate::terminal_input::translate(&events, grid.modes, modifiers);
+        if actions.copy_screen {
+            let text = crate::terminal_input::screen_text(&grid);
+            ctx.copy_text(text);
+            self.notify("Screen copied to the clipboard.");
+        }
+        if !actions.bytes.is_empty() {
+            self.dispatch(Command::WriteInput {
+                session: id.clone(),
+                bytes: actions.bytes,
+            });
+        }
+
+        let Some((surface, advance, line_height)) = self.tile_surfaces.get(&id).copied() else {
+            return;
+        };
+        let pointer = ctx.input(|input| input.pointer.interact_pos());
+        let mouse = crate::terminal_input::translate_mouse(crate::terminal_input::MouseInput {
+            events: &events,
+            surface,
+            rows: grid.rows,
+            cols: grid.cols,
+            advance,
+            line_height,
+            modes: grid.modes,
+            current_modifiers: modifiers,
+            pointer_position: pointer,
+            buttons_down: self.mouse_buttons_down,
+            wheel_remainder: self.mouse_wheel_remainder,
+        });
+        self.mouse_buttons_down = mouse.buttons_down;
+        self.mouse_wheel_remainder = mouse.wheel_remainder;
+        if !mouse.reports.is_empty() {
+            let bytes = mouse.reports.concat();
+            self.dispatch(Command::WriteInput { session: id, bytes });
+        }
+    }
+
+    /// Advances the engine one frame. Cheap for the static prototype engine;
+    /// the live engine drains PTY output and re-projects when it changed.
+    pub fn tick(&mut self) {
+        let events = self.engine.tick();
+        self.refresh();
+        for event in &events {
+            self.handle_event(event);
+        }
+        self.persist_view();
+    }
+
+    fn handle_event(&mut self, event: &EngineEvent) {
+        match event {
+            EngineEvent::Toast(message) | EngineEvent::Error(message) => {
+                self.notify(message.clone())
+            }
+            EngineEvent::SessionCreated(id) => self.selected_session = id.clone(),
+            EngineEvent::ProjectCreated(id) => self.selected_project = id.clone(),
+        }
+    }
+
+    /// Hands the engine the view state and activity filter only when the user
+    /// actually changed them, so the store is not polled every frame.
+    fn persist_view(&mut self) {
+        let filter = crate::engine::ActivityFilter {
+            kind: self.activity_type.clone(),
+            project: self.activity_project.clone(),
+            search: self.activity_search.clone(),
+        };
+        if filter != self.saved_activity_filter {
+            self.engine.set_activity_filter(&filter);
+            self.saved_activity_filter = filter;
+            self.refresh();
+        }
+        let view = ViewState {
+            layout: self.layout_mode.key().to_string(),
+            selected_session: self.selected_session.clone(),
+            maximized_session: self.maximized_session.clone(),
+        };
+        if view != self.saved_view {
+            self.engine.save_view(&view);
+            self.saved_view = view;
+        }
+    }
+
+    /// Re-reads the engine projection (after a command or on startup).
+    pub fn refresh(&mut self) {
+        self.snapshot = self.engine.snapshot();
+    }
+
+    pub fn notify(&mut self, message: impl Into<String>) {
+        self.toast = Some(Toast {
+            message: message.into(),
+            shown_at: Instant::now(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::Action;
+    use crate::engine::SessionStatus;
+
+    /// Builds an app on the live engine against a throwaway store, so the whole
+    /// AppState path (commands, tick, projection) runs against real PTYs.
+    fn live_app() -> AppState {
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-app-live-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        live_app_at(&dir)
+    }
+
+    fn live_app_at(dir: &std::path::Path) -> AppState {
+        let store = ucal_core::SqliteStore::open(dir.join("app.sqlite3")).unwrap();
+        let registry = ucal_core::AgentRegistry::parse(
+            r#"
+[agents.sh]
+name = "Shell"
+executable = "cmd.exe"
+args = []
+"#,
+        )
+        .unwrap();
+        let engine = crate::live_engine::LiveEngine::new(store, registry);
+        AppState::new(Box::new(engine), "live")
+    }
+
+    fn pump(app: &mut AppState, done: impl Fn(&AppState) -> bool) -> bool {
+        for _ in 0..120 {
+            app.tick();
+            if done(app) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    fn screen(app: &AppState, id: &str) -> String {
+        let Some(grid) = app.snapshot.terminal(id).cloned() else {
+            return String::new();
+        };
+        (0..grid.rows)
+            .map(|row| grid.row_text(row))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_live_launch_flows_from_action_to_terminal_bytes() {
+        let mut app = live_app();
+        assert_eq!(app.engine_label, "live");
+        let project = app.projects()[0].id.clone();
+        app.apply(Action::GoLive(project.clone()));
+        assert_eq!(app.page, Page::Live);
+
+        app.modal = Some(Modal::Launch {
+            agent: "sh".into(),
+            project,
+            profile: "default".into(),
+            label: "live test".into(),
+        });
+        app.apply(Action::ConfirmModal);
+        assert_eq!(app.snapshot.sessions.len(), 1);
+        let id = app.selected_session.clone();
+        // Confirm lands in the session table; the canvas is where input lives.
+        let project = app.projects()[0].id.clone();
+        app.apply(Action::GoLive(project));
+        // Entering the canvas focuses the selected tile, so typing works at once.
+        assert_eq!(app.input_target().as_deref(), Some(id.as_str()));
+
+        // Clicking the tile maximises it and keeps the focus.
+        app.apply(Action::Maximize(id.clone()));
+        assert_eq!(app.input_target().as_deref(), Some(id.as_str()));
+        assert!(pump(&mut app, |app| !screen(app, &id).trim().is_empty()));
+
+        // Keyboard events typed at the focused tile reach the process.
+        let ctx = eframe::egui::Context::default();
+        let input = eframe::egui::RawInput {
+            events: vec![
+                eframe::egui::Event::Text("echo through-the-app".into()),
+                eframe::egui::Event::Key {
+                    key: eframe::egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: eframe::egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        ctx.begin_pass(input);
+        app.pump_terminal_input(&ctx);
+        let _ = ctx.end_pass();
+        assert!(pump(&mut app, |app| screen(app, &id).contains("through-the-app")));
+
+        app.apply(Action::StopOrRestart(id));
+    }
+
+    #[test]
+    fn the_workspace_layout_comes_back_from_the_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-app-layout-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let mut app = live_app_at(&dir);
+            // A fresh store defaults to the two-up vertical layout.
+            assert_eq!(app.layout_mode, LayoutMode::SplitV);
+            app.apply(Action::SetLayout(LayoutMode::Grid6));
+            app.tick();
+        }
+        let restored = live_app_at(&dir);
+        assert_eq!(restored.layout_mode, LayoutMode::Grid6);
+    }
+
+    #[test]
+    fn stopping_a_live_session_asks_before_killing_it() {
+        let mut app = live_app();
+        let project = app.projects()[0].id.clone();
+        app.modal = Some(Modal::Launch {
+            agent: "sh".into(),
+            project,
+            profile: "default".into(),
+            label: "confirm stop".into(),
+        });
+        app.apply(Action::ConfirmModal);
+        let id = app.selected_session.clone();
+        assert!(app.session(&id).unwrap().status.is_active());
+
+        app.apply(Action::StopOrRestart(id.clone()));
+        assert!(matches!(app.modal, Some(Modal::ConfirmStop { .. })));
+        assert!(
+            app.session(&id).unwrap().status.is_active(),
+            "nothing is killed before the dialog is confirmed"
+        );
+        app.apply(Action::ConfirmModal);
+        assert_eq!(app.session(&id).unwrap().status, SessionStatus::Exited);
+    }
+
+    #[test]
+    fn live_engine_reports_what_it_cannot_do_yet() {
+        let mut app = live_app();
+        app.apply(Action::ToggleSetting("telemetry".into()));
+        let message = app
+            .toast
+            .as_ref()
+            .map(|toast| toast.message.clone())
+            .unwrap_or_default();
+        assert!(message.contains("Telemetry is not available"), "{message}");
+    }
+}

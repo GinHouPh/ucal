@@ -1,0 +1,40 @@
+//! `renderProfiles`.
+
+use crate::actions::Action;
+use crate::app::{AppState, Modal};
+use crate::collections::profile_card;
+use crate::widgets::{button, notice, pad, panel, panel_head, BtnKind};
+use eframe::egui::Ui;
+
+pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
+    super::page_actions(ui, |ui| {
+        if button(ui, "+ New profile", BtnKind::Primary).clicked() {
+            actions.push(Action::OpenModal(Modal::AddProfile {
+                name: String::new(),
+                description: String::new(),
+                worktree: false,
+                readonly: false,
+            }));
+        }
+    });
+
+    let profiles = app.profiles().to_vec();
+    panel(ui, |ui| {
+        panel_head(
+            ui,
+            "Saved profiles",
+            &format!("/ {} PROFILES", profiles.len()),
+            |_ui| {},
+        );
+        pad(ui, 13, 13, |ui| {
+            super::card_rows(ui, profiles.len(), 178.0, |ui, index, rect| {
+                profile_card(ui, &profiles[index], actions, rect);
+            });
+        });
+    });
+    ui.add_space(13.0);
+    notice(
+        ui,
+        "Profiles define launch behavior; credentials and secrets should be stored in the operating system keychain, never in plaintext profile files.",
+    );
+}

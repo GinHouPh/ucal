@@ -1,0 +1,160 @@
+//! `renderLive` — the full-viewport multi-agent canvas.
+
+use crate::actions::Action;
+use crate::app::{AppState, LayoutMode};
+use crate::cards::live_tile;
+use crate::theme::*;
+use crate::widgets::{button, select, text, BtnKind};
+use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, Vec2};
+
+pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let maximized = app.maximized_session.is_some();
+    // Surface rects are per-frame: they are rebuilt while painting below.
+    app.tile_surfaces.clear();
+    let projects = app
+        .projects()
+        .iter()
+        .map(|project| (project.id.clone(), project.name.clone()))
+        .collect::<Vec<_>>();
+    let layouts = LayoutMode::ALL
+        .iter()
+        .map(|mode| (mode.key().to_string(), format!("Layout · {}", mode.label())))
+        .collect::<Vec<_>>();
+
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if button(ui, "+ Launch agent", BtnKind::Primary).clicked() {
+                actions.push(Action::LaunchAgent);
+            }
+            let back = if maximized {
+                "▦ Back to grid"
+            } else {
+                "← Workspace overview"
+            };
+            if button(ui, back, BtnKind::Ghost).clicked() {
+                actions.push(if maximized {
+                    Action::RestoreGrid
+                } else {
+                    Action::BackOverview
+                });
+            }
+            if let Some(value) = select(ui, "live-layout", app.layout_mode.key(), &layouts, 170.0) {
+                if let Some(mode) = LayoutMode::ALL.into_iter().find(|mode| mode.key() == value) {
+                    actions.push(Action::SetLayout(mode));
+                }
+            }
+            if let Some(value) = select(ui, "live-project", &app.live_project, &projects, 170.0) {
+                actions.push(Action::SetLiveProject(value));
+            }
+        });
+    });
+    ui.add_space(9.0);
+
+    let available = ui.available_rect_before_wrap();
+    let canvas = Rect::from_min_size(
+        available.min,
+        Vec2::new(available.width(), available.height()),
+    );
+    ui.allocate_rect(canvas, Sense::hover());
+    ui.painter().rect(
+        canvas,
+        cr(12),
+        LIVE_CANVAS,
+        Stroke::new(1.0_f32, LINE),
+        egui::StrokeKind::Inside,
+    );
+
+    let controls = Rect::from_min_size(
+        egui::pos2(canvas.left() + 1.0, canvas.top() + 1.0),
+        Vec2::new(canvas.width() - 2.0, 36.0),
+    );
+    ui.painter().rect_filled(controls, 0, LIVE_CONTROLS);
+    ui.painter().hline(
+        controls.x_range(),
+        controls.bottom(),
+        Stroke::new(1.0_f32, LINE),
+    );
+    let project_name = app.project_name(&app.live_project);
+    let sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
+    let total = app.project_session_count(&app.live_project);
+    let inner = controls.shrink2(Vec2::new(10.0, 8.0));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.set_clip_rect(inner);
+            ui.spacing_mut().item_spacing.x = 7.0;
+            text(ui, "WORKSPACE", mono(9.0), DIM);
+            text(
+                ui,
+                if project_name.is_empty() {
+                    "No project".to_string()
+                } else {
+                    project_name.clone()
+                },
+                semi(10.0),
+                TEXT,
+            );
+            text(
+                ui,
+                format!("{total} session{}", if total == 1 { "" } else { "s" }),
+                mono(9.0),
+                DIM,
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                text(
+                    ui,
+                    if maximized {
+                        "FOCUSED AGENT".to_string()
+                    } else {
+                        app.layout_mode.key().to_uppercase()
+                    },
+                    mono(9.0),
+                    DIM,
+                );
+            });
+        },
+    );
+
+    let padding = if maximized { 0.0 } else { 10.0 };
+    let grid = Rect::from_min_max(
+        egui::pos2(canvas.left() + 1.0 + padding, controls.bottom() + padding),
+        egui::pos2(
+            canvas.right() - 1.0 - padding,
+            canvas.bottom() - 1.0 - padding,
+        ),
+    );
+    if sessions.is_empty() {
+        let galley = ui.painter().layout(
+            "No agents are active in this project. Launch an agent to populate the live workspace."
+                .to_owned(),
+            sans(12.0),
+            MUTED,
+            (grid.width() - 40.0).max(120.0),
+        );
+        ui.painter()
+            .galley(grid.center() - galley.size() / 2.0, galley, MUTED);
+        return;
+    }
+
+    let (columns, rows) = if maximized {
+        (1, 1)
+    } else {
+        (app.layout_mode.columns(), app.layout_mode.rows())
+    };
+    let gap = 10.0;
+    let tile_width = ((grid.width() - gap * (columns as f32 - 1.0)) / columns as f32).floor();
+    let tile_height = ((grid.height() - gap * (rows as f32 - 1.0)) / rows as f32).floor();
+    for (index, session) in sessions.iter().take(columns * rows).enumerate() {
+        let column = index % columns;
+        let row = index / columns;
+        let min = egui::pos2(
+            grid.left() + column as f32 * (tile_width + gap),
+            grid.top() + row as f32 * (tile_height + gap),
+        );
+        let rect = Rect::from_min_size(min, Vec2::new(tile_width, tile_height));
+        live_tile(ui, app, session, maximized, rect, actions);
+    }
+}

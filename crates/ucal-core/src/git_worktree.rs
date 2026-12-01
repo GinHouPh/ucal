@@ -241,14 +241,19 @@ fn validate_managed_identity(
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         })
-        .context("saved worktree path does not match UCAL's session naming")?;
+        .context("saved worktree path does not match UCAL's session naming")?
+        .to_string();
     if worktree.branch != format!("ucal/session/{session_key}") {
         anyhow::bail!("saved worktree branch does not match its UCAL session path");
     }
-    Ok((path, session_key.to_string()))
+    Ok((path, session_key))
 }
 
-fn is_registered_worktree(project_dir: &str, expected_path: &Path, expected_branch: &str) -> Result<bool> {
+fn is_registered_worktree(
+    project_dir: &str,
+    expected_path: &Path,
+    expected_branch: &str,
+) -> Result<bool> {
     let output = Command::new("git")
         .arg("-C")
         .arg(project_dir)
@@ -388,14 +393,14 @@ mod tests {
         repo
     }
 
-    fn create_test_worktree(root: &Path, repo: &Path, session_key: &str) -> (PathBuf, SessionWorktree) {
+    fn create_test_worktree(
+        root: &Path,
+        repo: &Path,
+        session_key: &str,
+    ) -> (PathBuf, SessionWorktree) {
         let managed_root = root.join("app data").join("worktrees");
-        let worktree = create_session_worktree(
-            repo.to_str().unwrap(),
-            &managed_root,
-            session_key,
-        )
-        .unwrap();
+        let worktree =
+            create_session_worktree(repo.to_str().unwrap(), &managed_root, session_key).unwrap();
         (managed_root, worktree)
     }
 
@@ -481,7 +486,7 @@ mod tests {
         );
         assert!(metadata.worktree.is_none());
         assert_eq!(metadata.working_directory(), project_path);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::remove_test_root(&root);
     }
 
     #[test]
@@ -494,7 +499,7 @@ mod tests {
             create_session_worktree(project.to_str().unwrap(), &worktree_root, "session-a2");
         assert!(result.is_err());
         assert!(!worktree_root.join("session-session-a2").exists());
-        std::fs::remove_dir_all(root).unwrap();
+        crate::remove_test_root(&root);
     }
 
     #[test]
@@ -508,7 +513,7 @@ mod tests {
         };
         let error = validate_session_worktree(&worktree).unwrap_err();
         assert!(error.to_string().contains("refusing to fall back"));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::remove_test_root(&root);
     }
 
     #[test]
@@ -524,12 +529,7 @@ mod tests {
         };
         let mut store = crate::SqliteStore::open(":memory:").unwrap();
         let session_id = store
-            .insert_session(
-                &metadata,
-                crate::PersistedSessionStatus::Running,
-                24,
-                80,
-            )
+            .insert_session(&metadata, crate::PersistedSessionStatus::Running, 24, 80)
             .unwrap();
         assert!(store
             .cleanup_session_worktree(session_id, &managed_root)
@@ -558,7 +558,7 @@ mod tests {
         )
         .is_err());
         drop(store);
-        std::fs::remove_dir_all(root).unwrap();
+        crate::remove_test_root(&root);
     }
 
     #[test]
@@ -566,16 +566,16 @@ mod tests {
         let root = temp_dir("dirty-cleanup");
         let repo = init_test_repo(&root);
 
-        let (managed_root, staged_worktree) =
-            create_test_worktree(&root, &repo, "staged-dirty");
-        std::fs::write(Path::new(&staged_worktree.path).join("tracked.txt"), "edited\n").unwrap();
-        git(Path::new(&staged_worktree.path), &["add", "tracked.txt"]);
-        let error = remove_managed_worktree(
-            repo.to_str().unwrap(),
-            &managed_root,
-            &staged_worktree,
+        let (managed_root, staged_worktree) = create_test_worktree(&root, &repo, "staged-dirty");
+        std::fs::write(
+            Path::new(&staged_worktree.path).join("tracked.txt"),
+            "edited\n",
         )
-        .unwrap_err();
+        .unwrap();
+        git(Path::new(&staged_worktree.path), &["add", "tracked.txt"]);
+        let error =
+            remove_managed_worktree(repo.to_str().unwrap(), &managed_root, &staged_worktree)
+                .unwrap_err();
         assert!(error.to_string().contains("refusing cleanup"));
         assert!(Path::new(&staged_worktree.path).is_dir());
 
@@ -592,23 +592,24 @@ mod tests {
             &untracked_worktree
         )
         .is_err());
-        assert!(Path::new(&untracked_worktree.path).join("user-data.txt").exists());
+        assert!(Path::new(&untracked_worktree.path)
+            .join("user-data.txt")
+            .exists());
 
-        let (managed_root, ignored_worktree) =
-            create_test_worktree(&root, &repo, "ignored-data");
+        let (managed_root, ignored_worktree) = create_test_worktree(&root, &repo, "ignored-data");
         std::fs::write(
             Path::new(&ignored_worktree.path).join("ignored.txt"),
             "possibly user data\n",
         )
         .unwrap();
-        assert!(remove_managed_worktree(
-            repo.to_str().unwrap(),
-            &managed_root,
-            &ignored_worktree
-        )
-        .is_err());
-        assert!(Path::new(&ignored_worktree.path).join("ignored.txt").exists());
-        std::fs::remove_dir_all(root).unwrap();
+        assert!(
+            remove_managed_worktree(repo.to_str().unwrap(), &managed_root, &ignored_worktree)
+                .is_err()
+        );
+        assert!(Path::new(&ignored_worktree.path)
+            .join("ignored.txt")
+            .exists());
+        crate::remove_test_root(&root);
     }
 
     #[test]
@@ -621,23 +622,18 @@ mod tests {
         std::fs::create_dir_all(&outside_path).unwrap();
         let mut path_mismatch = worktree.clone();
         path_mismatch.path = outside_path.to_string_lossy().into_owned();
-        assert!(remove_managed_worktree(
-            repo.to_str().unwrap(),
-            &managed_root,
-            &path_mismatch
-        )
-        .is_err());
+        assert!(
+            remove_managed_worktree(repo.to_str().unwrap(), &managed_root, &path_mismatch).is_err()
+        );
 
         let mut branch_mismatch = worktree.clone();
         branch_mismatch.branch = "ucal/session/other".into();
-        assert!(remove_managed_worktree(
-            repo.to_str().unwrap(),
-            &managed_root,
-            &branch_mismatch
-        )
-        .is_err());
+        assert!(
+            remove_managed_worktree(repo.to_str().unwrap(), &managed_root, &branch_mismatch)
+                .is_err()
+        );
         assert!(Path::new(&worktree.path).is_dir());
         assert!(branch_exists(&repo, &worktree.branch));
-        std::fs::remove_dir_all(root).unwrap();
+        crate::remove_test_root(&root);
     }
 }
