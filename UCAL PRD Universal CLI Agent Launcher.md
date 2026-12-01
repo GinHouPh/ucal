@@ -6,7 +6,7 @@ Nov 29, 2026 · @Demkhogin Haokip
 
 UCAL is a desktop app that launches and manages any number of CLI coding agents (Claude Code, Codex CLI, Gemini CLI, Aider, OpenCode and others) from one window, with one configuration, one session list and one place to see what every agent is doing.
 
-**Current repository state.** The repository currently contains an interactive, browser-based product prototype rather than a desktop implementation. The prototype demonstrates the intended workspace, navigation, session, agent, project, profile and live multi-agent views. All application state is held in memory, and launch, stop, broadcast and health-check actions are simulated. A desktop shell, terminal/PTY integration, persistent storage, real agent processes and automated tests do not yet exist in the repository.
+**Current repository state.** The repository now contains both the browser-based prototype described below and a native Rust implementation (`crates/ucal-app` + `crates/ucal-core`). The prototype remains the visual source of truth; the Rust app reproduces its layout and runs either on the prototype's mock data or, with `UCAL_ENGINE=live`, on real PTY sessions backed by SQLite and the OS keychain. Section 20 tracks exactly which behaviours are implemented, which are prototype-only and which are deferred, so this document can be read against the code.
 
 **The problem.** Each coding agent ships as its own CLI with its own install, login, config and terminal tab. Developers who use two or more end up with a pile of terminal windows, lose track of which agent is working in which repo, re-enter setup per tool and cannot compare results.
 
@@ -311,7 +311,7 @@ Session metadata retains the original project path for project association and s
 
 Git validation, branch creation or worktree setup failures are shown as launch errors before an agent process is started; there is no shared-folder fallback. Setup failures do not silently convert the session to a non-isolated launch.
 
-UCAL does not remove a worktree when a session exits or its history/project record is forgotten. Safe in-app cleanup is deferred until UCAL can detect and preserve all uncommitted and untracked work; users may inspect and manage retained worktrees with Git themselves. Tests cover Git repository validation and real worktree creation, argv/path boundaries, SQLite round trips, launch working-directory selection, and missing/failed-worktree no-fallback behavior.
+UCAL never removes a worktree automatically. Cleanup is an explicit action on a stopped session (or a bulk "Clean up worktrees" for every stopped session that has one), it only runs after UCAL has observed the session exit, and it refuses paths or branches that do not match that session's own worktree. The safety checks in `git_worktree.rs` reject tracked, staged, untracked or ignored data, so uncommitted work is never destroyed silently. Users may still manage retained worktrees with Git themselves. Tests cover Git repository validation and real worktree creation, argv/path boundaries, SQLite round trips, launch working-directory selection, and missing/failed-worktree no-fallback behavior.
 
 ### Current Rust session-status milestone
 
@@ -456,3 +456,27 @@ The biggest risk is that agent CLIs change faster than UCAL can track them.
 - [ ] Is remote or SSH session support needed in v1?
 - [ ] Which platform comes first for the MVP, if not all three?
 - [ ] Should broadcast and comparison (F9) move into the MVP, since it is the most distinctive feature?
+
+## 20. Implementation status (Rust app)
+
+A feature is only "done" when the live engine does it; the prototype engine deliberately keeps the
+mock data and the prototype's copy so the design can still be reviewed in isolation.
+
+| Area | Status |
+| --- | --- |
+| Layout, navigation, all eight pages, dialogs, toasts | Implemented 1:1 with the prototype (egui) |
+| Terminal surface | Implemented: cell-accurate grid, colours, cursor, per-tile resize |
+| Keyboard, paste, copy, mouse reporting | Implemented: application-cursor mode, bracketed paste, SGR/UTF-8/legacy mouse, Ctrl+Shift+C |
+| Launch, quick launch, stop, restart, broadcast | Implemented on real PTYs; broadcast targets are the sessions the user ticks |
+| Session restore | Implemented: layout + selection restore, killed sessions reopen as `Interrupted` and relaunch from the stored metadata |
+| Projects, agents, profiles | Implemented: SQLite rows, `agents.toml` writes with round-trip validation, profile args/project/env applied at launch |
+| Profile secrets | Implemented for reading: keychain-backed environment, launch refused when a secret is missing. The form does not collect secrets yet |
+| Worktrees | Implemented: per-profile worktrees, visible in the session table, explicit single and bulk cleanup with confirmations |
+| Activity | Implemented: summaries persisted in SQLite, queried by type/project/search, exportable as JSON |
+| Session notices | Implemented in-app (needs input / exited). OS desktop notifications are **not** implemented and the setting says so |
+| Telemetry | **Not implemented by design** — no collector, no terminal-content capture; the setting is a statement, not a switch |
+| Themes | Dark palette only; the preference is stored |
+| Agent rename migration | Not needed yet: ids cannot be renamed (add refuses duplicates, edit keeps the id). Profiles referencing an unknown id are flagged and cannot launch |
+
+Known deviations from this document, kept deliberately: OS notifications (unwired), light theme
+(unbuilt), worktree/read-only profile flags (stored; read-only is advisory only).
