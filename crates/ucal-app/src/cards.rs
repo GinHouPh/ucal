@@ -271,6 +271,7 @@ pub fn live_tile(
     ui.scope_builder(UiBuilder::new().max_rect(foot_inner), |ui| {
         ui.set_clip_rect(foot_inner);
         ui.horizontal(|ui| {
+            // The footer is part of the terminal body, so it keeps terminal ink.
             text(
                 ui,
                 format!(
@@ -279,10 +280,15 @@ pub fn live_tile(
                     session.branch
                 ),
                 mono(9.0),
-                DIM(),
+                crate::theme::TERM_DIM,
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                text(ui, session.elapsed.clone(), mono(9.0), DIM());
+                text(
+                    ui,
+                    session.elapsed.clone(),
+                    mono(9.0),
+                    crate::theme::TERM_DIM,
+                );
             });
         });
     });

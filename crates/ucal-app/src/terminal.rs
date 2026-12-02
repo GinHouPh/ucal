@@ -82,7 +82,7 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
                 ),
                 egui::vec2(metrics.advance, metrics.line_height),
             );
-            painter.rect_filled(cell, 0, theme::GREEN());
+            painter.rect_filled(cell, 0, theme::TERM_GREEN);
         }
     }
 
@@ -133,7 +133,7 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
             let color = if is_cursor {
                 LIVE_CANVAS()
             } else {
-                cell_color(cell, theme::TEXT())
+                cell_color(cell, theme::TERM_TEXT)
             };
             let glyph = if cell.text.is_empty() {
                 " "

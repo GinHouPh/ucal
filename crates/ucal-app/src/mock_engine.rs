@@ -689,10 +689,10 @@ fn seed_agents() -> Vec<Agent> {
 /// session row never disagree.
 fn demo_terminal(session: &Session, rows: u16, cols: u16) -> TerminalGrid {
     let mut grid = TerminalGrid::new(rows, cols);
-    let accent = style(Some(theme::GREEN()), true);
-    let dim = style(Some(theme::DIM()), false);
-    let text = style(Some(theme::TEXT()), false);
-    let code = style(Some(theme::CODE()), false);
+    let accent = style(Some(theme::TERM_GREEN), true);
+    let dim = style(Some(theme::TERM_DIM), false);
+    let text = style(Some(theme::TERM_TEXT), false);
+    let code = style(Some(theme::TERM_CODE), false);
 
     let mut row = 0;
     write_line(&mut grid, &mut row, &format!("$ {}", session.agent), &dim);
@@ -717,8 +717,8 @@ fn demo_terminal(session: &Session, rows: u16, cols: u16) -> TerminalGrid {
             &mut row,
             "? ",
             "Approve the pending change to continue",
-            &style(Some(theme::AMBER()), true),
-            &style(Some(theme::AMBER()), true),
+            &style(Some(theme::TERM_AMBER), true),
+            &style(Some(theme::TERM_AMBER), true),
         ),
         SessionStatus::Running => write_line(&mut grid, &mut row, "→ working", &code),
         SessionStatus::Exited => write_line(

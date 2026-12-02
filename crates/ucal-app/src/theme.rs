@@ -18,6 +18,15 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+// The terminal canvas keeps the dark palette in both themes, so the colours that
+// are drawn *inside* it are fixed rather than themed. Anything else would put
+// light-theme ink on a dark grid.
+pub const TERM_TEXT: Color32 = rgb(0xe8, 0xee, 0xf5);
+pub const TERM_DIM: Color32 = rgb(0x78, 0x88, 0x98);
+pub const TERM_GREEN: Color32 = rgb(0x8c, 0xdd, 0xb0);
+pub const TERM_AMBER: Color32 = rgb(0xf2, 0xc4, 0x77);
+pub const TERM_CODE: Color32 = rgb(0xa7, 0xc9, 0xff);
+
 /// Every colour the interface uses, in one place.
 pub struct Palette {
     pub bg: Color32,
@@ -191,7 +200,7 @@ pub const LIGHT: Palette = Palette {
     line: rgb(0xd8, 0xdf, 0xe7),
     text: rgb(0x0f, 0x17, 0x20),
     muted: rgb(0x4f, 0x5d, 0x6b),
-    dim: rgb(0x7a, 0x87, 0x94),
+    dim: rgb(0x61, 0x6d, 0x78),
     green: rgb(0x16, 0x70, 0x4a),
     green_bg: rgb(0xe0, 0xf3, 0xea),
     amber: rgb(0x8a, 0x5a, 0x05),
@@ -238,7 +247,7 @@ pub const LIGHT: Palette = Palette {
     notice_line: rgb(0xc3, 0xe2, 0xd2),
     notice_text: rgb(0x14, 0x5c, 0x3e),
     setting_line: rgb(0xe6, 0xeb, 0xf1),
-    toggle_off: rgb(0xcf, 0xd8, 0xe2),
+    toggle_off: rgb(0x83, 0x91, 0xa1),
     toggle_on: rgb(0x2f, 0x8a, 0x5f),
     toggle_knob_off: rgb(0xff, 0xff, 0xff),
     toggle_knob_on: rgb(0xff, 0xff, 0xff),
@@ -772,6 +781,31 @@ mod tests {
                 assert!(
                     ratio >= 3.0,
                     "{name}: {status_name} is {ratio:.1}:1 against its own background"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn small_secondary_text_and_switch_tracks_are_visible() {
+        // Small copy uses `dim`, which the light palette has to lift: the
+        // prototype's dark tone sits at 3.6:1 and the screenshots showed why that
+        // is too thin on white.
+        for (surface_name, surface) in [("panel", LIGHT.panel), ("bg", LIGHT.bg)] {
+            let ratio = contrast(LIGHT.dim, surface);
+            assert!(
+                ratio >= 4.5,
+                "light dim text on {surface_name} is {ratio:.1}:1"
+            );
+        }
+        // A switch that cannot be seen cannot be used: WCAG wants 3:1 for UI parts.
+        for (name, palette) in [("dark", &DARK), ("light", &LIGHT)] {
+            for (track_name, track) in [("off", palette.toggle_off), ("on", palette.toggle_on)] {
+                let ratio = contrast(track, palette.panel);
+                let floor = if name == "light" { 3.0 } else { 1.5 };
+                assert!(
+                    ratio >= floor,
+                    "{name}: the {track_name} switch track is {ratio:.1}:1 on the panel"
                 );
             }
         }
