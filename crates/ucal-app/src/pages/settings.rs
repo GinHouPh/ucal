@@ -159,7 +159,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 "Prototype build · UI state is stored in memory only."
             },
             None,
-            "0.2.0-preview",
+            env!("CARGO_PKG_VERSION"),
         );
         static_row(
             ui,

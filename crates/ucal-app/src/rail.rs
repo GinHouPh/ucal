@@ -115,7 +115,12 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                                 },
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                text(ui, "v0.2.0", mono(9.0), DIM());
+                                text(
+                                    ui,
+                                    format!("v{}", env!("CARGO_PKG_VERSION")),
+                                    mono(9.0),
+                                    DIM(),
+                                );
                             });
                         });
                     })

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-02
 
 The port from the browser prototype to the native egui app, driven through the
 milestones in `docs/project-plan.md`. One seam, two engines: the UI reads a

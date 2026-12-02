@@ -191,7 +191,7 @@ mono metrics instead.
 | **Agent library** | actions (+ Add agent) → notice → Configured agents grid (3×) → Adapter configuration panel | Card = chip, name, vendor, detected badge, description, COMMAND/VERSION, enabled line, Configure/Disable/Check |
 | **Projects** | actions (+ Add project) → Your projects grid (3×) → Workspace behavior (2 static rows) | Cards carry 4 mini actions incl. Pin/Unpin |
 | **Profiles** | actions (+ New profile) → Saved profiles grid (3×) → keychain notice | Card states `Default` / `Saved` |
-| **Settings** | actions (Reset defaults) → Session management (3) → Notifications (2) → Privacy & appearance (2) → About UCAL (2 static rows) | Toggle rows are 1 px separated; About shows `0.2.0-preview` and a `Not connected` badge |
+| **Settings** | actions (Reset defaults) → Session management (3) → Notifications (2) → Privacy & appearance (2) → About UCAL (2 static rows) | Toggle rows are 1 px separated; About shows the crate version and a `Not connected` badge (prototype only) |
 | **Live** | actions (project select, layout select, Back to grid / overview, + Launch agent) → canvas (controls bar + tile grid) | No page padding beyond 10/14/12; canvas owns `100vh − 60` |
 
 ---
