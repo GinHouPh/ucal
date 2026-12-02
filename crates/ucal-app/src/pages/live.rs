@@ -60,8 +60,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.painter().rect(
         canvas,
         cr(12),
-        LIVE_CANVAS,
-        Stroke::new(1.0_f32, LINE),
+        LIVE_CANVAS(),
+        Stroke::new(1.0_f32, LINE()),
         egui::StrokeKind::Inside,
     );
 
@@ -69,11 +69,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         egui::pos2(canvas.left() + 1.0, canvas.top() + 1.0),
         Vec2::new(canvas.width() - 2.0, 36.0),
     );
-    ui.painter().rect_filled(controls, 0, LIVE_CONTROLS);
+    ui.painter().rect_filled(controls, 0, LIVE_CONTROLS());
     ui.painter().hline(
         controls.x_range(),
         controls.bottom(),
-        Stroke::new(1.0_f32, LINE),
+        Stroke::new(1.0_f32, LINE()),
     );
     let project_name = app.project_name(&app.live_project);
     let sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
@@ -86,7 +86,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         |ui| {
             ui.set_clip_rect(inner);
             ui.spacing_mut().item_spacing.x = 7.0;
-            text(ui, "WORKSPACE", mono(9.0), DIM);
+            text(ui, "WORKSPACE", mono(9.0), DIM());
             text(
                 ui,
                 if project_name.is_empty() {
@@ -95,13 +95,13 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     project_name.clone()
                 },
                 semi(10.0),
-                TEXT,
+                TEXT(),
             );
             text(
                 ui,
                 format!("{total} session{}", if total == 1 { "" } else { "s" }),
                 mono(9.0),
-                DIM,
+                DIM(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 text(
@@ -112,7 +112,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                         app.layout_mode.key().to_uppercase()
                     },
                     mono(9.0),
-                    DIM,
+                    DIM(),
                 );
             });
         },
@@ -131,11 +131,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             "No agents are active in this project. Launch an agent to populate the live workspace."
                 .to_owned(),
             sans(12.0),
-            MUTED,
+            MUTED(),
             (grid.width() - 40.0).max(120.0),
         );
         ui.painter()
-            .galley(grid.center() - galley.size() / 2.0, galley, MUTED);
+            .galley(grid.center() - galley.size() / 2.0, galley, MUTED());
         return;
     }
 

@@ -64,7 +64,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             summary_line(
                 ui,
                 "",
-                MUTED,
+                MUTED(),
                 "Each agent definition can include a display name, executable command, arguments, environment variables, version check and status parser.",
             );
             ui.add_space(7.0);
@@ -73,10 +73,10 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 "",
                 "",
                 "name · command · args · env · working_dir · version_check",
-                CODE,
+                CODE(),
             );
             ui.add_space(2.0);
-            wrapped(ui, "", sans(9.0), DIM);
+            wrapped(ui, "", sans(9.0), DIM());
         });
     });
 }

@@ -63,7 +63,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
             });
         });
-        crate::widgets::hline(ui, LINE);
+        crate::widgets::hline(ui, LINE());
         let rows = app
             .filtered_activities()
             .into_iter()
@@ -87,7 +87,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 "Activity shown here is prototype data. A production build should persist event records locally and avoid capturing terminal content by default."
             },
             sans(9.0),
-            DIM,
+            DIM(),
         );
     });
 }

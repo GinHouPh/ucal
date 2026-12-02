@@ -248,7 +248,7 @@ collapsed nav, or keyboard path for the table (Focus/Stop are mouse-only).
 | Need | Proposed token | Why |
 |---|---|---|
 | **Idle** session state (process alive, no output 5 s) | `info #91bfff` / bg `#1d2f42`, label `IDLE` | The status model in `ucal-core` already produces it |
-| **Light theme** | invert surfaces: `bg #f6f7f9`, `panel #ffffff`, `line #dfe4ea`, `text #17202a`, keep green accent | Settings ships a "Use dark appearance" toggle with no light palette behind it |
+| **Light theme** | invert surfaces: `bg #f5f7fa`, `panel #ffffff`, `line #d8dfe7`, `text #0f1720`, keep the green accent | Implemented as a second `Palette`; the toggle applies it on the next frame. Terminal tiles keep the dark canvas |
 | Focus ring | `focus #79bc98`, 2 px, offset 2 | egui draws none |
 | Disabled control | 45 % opacity on text + 60 % border | Needed for unavailable agents/actions |
 | Loading | 3 px indeterminate bar reusing `track`/`green` | Version checks are async |
@@ -359,7 +359,7 @@ A settings row is either a switch the build honours or a statement of fact with 
 | Session notices | switch | in-app notice on *needs input* / *exited* transitions |
 | Desktop notifications | switch (live) / badge "Live sessions only" (prototype) | OS toast on *needs input* / *exited*, independent of the in-app notice |
 | Share anonymous usage diagnostics | badge "Always off" | no collector; terminal content is never captured |
-| Use dark appearance | switch | stored theme preference |
+| Use dark appearance | switch | swaps the whole palette live and stores the preference |
 
 Empty lists always offer the one action that fills them (launch an agent, register one, add a
 project) instead of a dead end.
@@ -370,5 +370,5 @@ This schema is the prototype's contract, and the Rust app implements it: the eig
 component inventory, the tokens and the interaction rules above are what `crates/ucal-app`
 renders. Where the prototype described a behaviour the build does not have, the deviation is
 recorded rather than hidden — see `docs/project-plan.md` sections 19–22 and the "Implementation
-status" table in the PRD. In short: a light theme and agent-id renaming are not implemented;
-everything else in this document runs against real PTY sessions with a local SQLite store.
+status" table in the PRD. In short: agent-id renaming is not implemented; everything else in
+this document runs against real PTY sessions with a local SQLite store.

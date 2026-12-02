@@ -689,10 +689,10 @@ fn seed_agents() -> Vec<Agent> {
 /// session row never disagree.
 fn demo_terminal(session: &Session, rows: u16, cols: u16) -> TerminalGrid {
     let mut grid = TerminalGrid::new(rows, cols);
-    let accent = style(Some(theme::GREEN), true);
-    let dim = style(Some(theme::DIM), false);
-    let text = style(Some(theme::TEXT), false);
-    let code = style(Some(theme::CODE), false);
+    let accent = style(Some(theme::GREEN()), true);
+    let dim = style(Some(theme::DIM()), false);
+    let text = style(Some(theme::TEXT()), false);
+    let code = style(Some(theme::CODE()), false);
 
     let mut row = 0;
     write_line(&mut grid, &mut row, &format!("$ {}", session.agent), &dim);
@@ -717,15 +717,15 @@ fn demo_terminal(session: &Session, rows: u16, cols: u16) -> TerminalGrid {
             &mut row,
             "? ",
             "Approve the pending change to continue",
-            &style(Some(theme::AMBER), true),
-            &style(Some(theme::AMBER), true),
+            &style(Some(theme::AMBER()), true),
+            &style(Some(theme::AMBER()), true),
         ),
         SessionStatus::Running => write_line(&mut grid, &mut row, "→ working", &code),
         SessionStatus::Exited => write_line(
             &mut grid,
             &mut row,
             "[process exited]",
-            &style(Some(theme::MUTED), false),
+            &style(Some(theme::MUTED()), false),
         ),
         SessionStatus::Done | SessionStatus::Error | SessionStatus::Interrupted => {}
     }

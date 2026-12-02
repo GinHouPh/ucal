@@ -65,7 +65,7 @@ fn background_color(cell: &TerminalCell) -> Option<Color32> {
 pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
     let metrics = CellMetrics::measure(ui);
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0, LIVE_CANVAS);
+    painter.rect_filled(rect, 0, LIVE_CANVAS());
 
     let rows = grid.rows.min(metrics.cells(rect).0.max(1));
     let cols = grid.cols.min(metrics.cells(rect).1.max(1));
@@ -82,7 +82,7 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
                 ),
                 egui::vec2(metrics.advance, metrics.line_height),
             );
-            painter.rect_filled(cell, 0, theme::GREEN);
+            painter.rect_filled(cell, 0, theme::GREEN());
         }
     }
 
@@ -91,7 +91,7 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
         let mut col = 0;
         let mut run = String::new();
         let mut run_start = 0;
-        let mut run_color = theme::TEXT;
+        let mut run_color = theme::TEXT();
         let flush =
             |col: u16, start: u16, text: &mut String, color: Color32, painter: &egui::Painter| {
                 if text.is_empty() {
@@ -131,9 +131,9 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
             }
             let is_cursor = grid.scroll == 0 && grid.cursor == Some((row, col));
             let color = if is_cursor {
-                LIVE_CANVAS
+                LIVE_CANVAS()
             } else {
-                cell_color(cell, theme::TEXT)
+                cell_color(cell, theme::TEXT())
             };
             let glyph = if cell.text.is_empty() {
                 " "
@@ -159,14 +159,14 @@ pub fn render(ui: &Ui, rect: Rect, grid: &TerminalGrid) {
             "SCROLLBACK {}/{} · type to live",
             grid.scroll, grid.scroll_max
         );
-        let galley = painter.layout_no_wrap(label, theme::mono(9.0), theme::TEXT);
+        let galley = painter.layout_no_wrap(label, theme::mono(9.0), theme::TEXT());
         let padding = egui::vec2(7.0, 3.0);
         let size = galley.size() + padding * 2.0;
         // Right-aligned, but never pushed off the left edge of a narrow tile.
         let left = (rect.right() - size.x - 6.0).max(rect.left() + 6.0);
         let chip = Rect::from_min_size(egui::pos2(left, rect.top() + 6.0), size);
-        painter.rect_filled(chip, 3, theme::PANEL);
-        painter.galley(chip.min + padding, galley, theme::TEXT);
+        painter.rect_filled(chip, 3, theme::PANEL());
+        painter.galley(chip.min + padding, galley, theme::TEXT());
     }
 }
 
@@ -204,11 +204,11 @@ mod tests {
             background: Some([4, 5, 6]),
             ..TerminalCell::default()
         };
-        assert_eq!(cell_color(&cell, theme::TEXT), Color32::from_rgb(1, 2, 3));
+        assert_eq!(cell_color(&cell, theme::TEXT()), Color32::from_rgb(1, 2, 3));
         assert_eq!(background_color(&cell), Some(Color32::from_rgb(4, 5, 6)));
         assert_eq!(
-            cell_color(&TerminalCell::default(), theme::MUTED),
-            theme::MUTED
+            cell_color(&TerminalCell::default(), theme::MUTED()),
+            theme::MUTED()
         );
     }
 }

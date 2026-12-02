@@ -519,6 +519,11 @@ and exits cleanly.
 
 - Light theme (palette unbuilt), worktree/read-only
   profile flags beyond storage (read-only is advisory) and agent-id renaming (ids are immutable).
+  The light theme is no longer deferred either: `theme.rs` holds a `Palette` with a dark and a
+  light table, the toggle switches it on the next frame, and a contrast test holds body text to
+  4.5:1 on every surface in both. That work also fixed a seam: the window background is now
+  painted before the panels, so an unpainted gap can no longer show the platform clear colour as
+  a black bar on a light palette.
   Scrollback works now: `vt100` 0.18 (upgraded from 0.15, which underflowed when the offset
   exceeded the screen height) keeps 1000 lines, the wheel scrolls them when the CLI has not taken
   the mouse, and a keystroke returns to the live screen.

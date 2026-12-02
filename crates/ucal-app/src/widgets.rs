@@ -19,51 +19,51 @@ pub fn button(ui: &mut Ui, label: &str, kind: BtnKind) -> Response {
     let (font, base_text, base_bg, base_line, pad, hover_text, hover_bg, hover_line) = match kind {
         BtnKind::Primary => (
             bold(13.0),
-            PRIMARY_TEXT,
-            Some(PRIMARY_BG),
+            PRIMARY_TEXT(),
+            Some(PRIMARY_BG()),
             None,
             Vec2::new(13.0, 9.0),
-            PRIMARY_TEXT,
-            Some(PRIMARY_HOVER),
+            PRIMARY_TEXT(),
+            Some(PRIMARY_HOVER()),
             None,
         ),
         BtnKind::Ghost => (
             sans(13.0),
-            TEXT,
-            Some(PANEL2),
-            Some(LINE),
+            TEXT(),
+            Some(PANEL2()),
+            Some(LINE()),
             Vec2::new(12.0, 9.0),
-            TEXT,
-            Some(PANEL2),
-            Some(GHOST_HOVER_LINE),
+            TEXT(),
+            Some(PANEL2()),
+            Some(GHOST_HOVER_LINE()),
         ),
         BtnKind::Icon => (
             sans(12.0),
-            MUTED,
-            Some(PANEL),
-            Some(LINE),
+            MUTED(),
+            Some(PANEL()),
+            Some(LINE()),
             Vec2::new(9.0, 8.0),
-            TEXT,
-            Some(PANEL),
-            Some(HOVER_LINE),
+            TEXT(),
+            Some(PANEL()),
+            Some(HOVER_LINE()),
         ),
         BtnKind::Mini => (
             sans(9.0),
-            MUTED,
-            Some(PANEL2),
-            Some(LINE),
+            MUTED(),
+            Some(PANEL2()),
+            Some(LINE()),
             Vec2::new(7.0, 5.0),
-            TEXT,
-            Some(PANEL2),
-            Some(MINI_HOVER_LINE),
+            TEXT(),
+            Some(PANEL2()),
+            Some(MINI_HOVER_LINE()),
         ),
         BtnKind::Small => (
             sans(10.0),
-            MUTED,
+            MUTED(),
             None,
             None,
             Vec2::new(5.0, 5.0),
-            GREEN,
+            GREEN(),
             None,
             None,
         ),
@@ -116,11 +116,11 @@ fn centered_galley(
 /// Same visuals as [`button`] but stretched to `width` (`.agentactions button{flex:1}`).
 pub fn button_fill(ui: &mut Ui, label: &str, kind: BtnKind, width: f32) -> Response {
     let (font, base_text, pad) = match kind {
-        BtnKind::Primary => (bold(13.0), PRIMARY_TEXT, Vec2::new(13.0, 9.0)),
-        BtnKind::Ghost => (sans(13.0), TEXT, Vec2::new(12.0, 9.0)),
-        BtnKind::Icon => (sans(12.0), MUTED, Vec2::new(9.0, 8.0)),
-        BtnKind::Mini => (sans(9.0), MUTED, Vec2::new(7.0, 5.0)),
-        BtnKind::Small => (sans(10.0), MUTED, Vec2::new(5.0, 5.0)),
+        BtnKind::Primary => (bold(13.0), PRIMARY_TEXT(), Vec2::new(13.0, 9.0)),
+        BtnKind::Ghost => (sans(13.0), TEXT(), Vec2::new(12.0, 9.0)),
+        BtnKind::Icon => (sans(12.0), MUTED(), Vec2::new(9.0, 8.0)),
+        BtnKind::Mini => (sans(9.0), MUTED(), Vec2::new(7.0, 5.0)),
+        BtnKind::Small => (sans(10.0), MUTED(), Vec2::new(5.0, 5.0)),
     };
     let galley = ui
         .painter()
@@ -130,24 +130,28 @@ pub fn button_fill(ui: &mut Ui, label: &str, kind: BtnKind, width: f32) -> Respo
     let hovered = response.hovered();
     let (bg, line, text_color) = match kind {
         BtnKind::Primary => (
-            Some(if hovered { PRIMARY_HOVER } else { PRIMARY_BG }),
+            Some(if hovered {
+                PRIMARY_HOVER()
+            } else {
+                PRIMARY_BG()
+            }),
             None,
-            PRIMARY_TEXT,
+            PRIMARY_TEXT(),
         ),
         BtnKind::Ghost => (
-            Some(PANEL2),
-            Some(if hovered { GHOST_HOVER_LINE } else { LINE }),
-            TEXT,
+            Some(PANEL2()),
+            Some(if hovered { GHOST_HOVER_LINE() } else { LINE() }),
+            TEXT(),
         ),
         BtnKind::Mini => (
-            Some(PANEL2),
-            Some(if hovered { MINI_HOVER_LINE } else { LINE }),
-            if hovered { TEXT } else { MUTED },
+            Some(PANEL2()),
+            Some(if hovered { MINI_HOVER_LINE() } else { LINE() }),
+            if hovered { TEXT() } else { MUTED() },
         ),
         _ => (
-            Some(PANEL),
-            Some(if hovered { HOVER_LINE } else { LINE }),
-            if hovered { TEXT } else { MUTED },
+            Some(PANEL()),
+            Some(if hovered { HOVER_LINE() } else { LINE() }),
+            if hovered { TEXT() } else { MUTED() },
         ),
     };
     let galley = if text_color == base_text {
@@ -203,8 +207,8 @@ pub fn pad<R>(ui: &mut Ui, x: i8, y: i8, add: impl FnOnce(&mut Ui) -> R) -> R {
 pub fn panel<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let width = ui.available_width();
     Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .fill(PANEL())
+        .stroke(Stroke::new(1.0_f32, LINE()))
         .corner_radius(cr(12))
         .show(ui, |ui| {
             ui.set_width(width);
@@ -219,16 +223,16 @@ pub fn panel_head<R>(ui: &mut Ui, title: &str, sub: &str, right: impl FnOnce(&mu
     let result = pad(ui, 15, 13, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
-            text(ui, title, bold(12.0), TEXT);
+            text(ui, title, bold(12.0), TEXT());
             if !sub.is_empty() {
-                text(ui, sub, mono(9.0), DIM);
+                text(ui, sub, mono(9.0), DIM());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| right(ui))
                 .inner
         })
         .inner
     });
-    hline(ui, LINE);
+    hline(ui, LINE());
     result
 }
 
@@ -244,9 +248,9 @@ pub fn stat_card(
     panel(ui, |ui| {
         pad(ui, 15, 13, |ui| {
             ui.horizontal(|ui| {
-                text(ui, label, sans(10.0), MUTED);
+                text(ui, label, sans(10.0), MUTED());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    text(ui, glyph, sans(10.0), MUTED);
+                    text(ui, glyph, sans(10.0), MUTED());
                 });
             });
             ui.add_space(4.0);
@@ -256,7 +260,7 @@ pub fn stat_card(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (index, (piece, color)) in foot.iter().enumerate() {
                     if index > 0 {
-                        text(ui, "·", sans(9.0), DIM);
+                        text(ui, "·", sans(9.0), DIM());
                     }
                     text(ui, *piece, sans(9.0), *color);
                 }
@@ -287,11 +291,11 @@ pub fn badge(ui: &mut Ui, label: &str, fg: Color32, bg: Color32) -> Response {
 pub fn progress(ui: &mut Ui, percent: u8, waiting: bool) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 3.0), Sense::hover());
-    ui.painter().rect_filled(rect, cr(2), TRACK);
+    ui.painter().rect_filled(rect, cr(2), TRACK());
     let filled = (width * f32::from(percent) / 100.0).max(0.0);
     if filled > 0.5 {
         let bar = egui::Rect::from_min_size(rect.min, Vec2::new(filled, 3.0));
-        let color = if waiting { AMBER } else { GREEN };
+        let color = if waiting { AMBER() } else { GREEN() };
         ui.painter().rect_filled(bar, cr(2), color);
     }
 }
@@ -308,20 +312,24 @@ pub fn agent_chip(ui: &mut Ui, glyph: &str, style: (Color32, Color32), size: f32
 /// `.folder` square used by projects.
 pub fn folder_chip(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    ui.painter().rect_filled(rect, cr(6), FOLDER_BG);
+    ui.painter().rect_filled(rect, cr(6), FOLDER_BG());
     let font = sans(size * 0.55);
     let galley = ui
         .painter()
-        .layout_no_wrap("▱".to_owned(), font, FOLDER_TEXT);
-    centered_galley(ui, rect.center(), galley, FOLDER_TEXT);
+        .layout_no_wrap("▱".to_owned(), font, FOLDER_TEXT());
+    centered_galley(ui, rect.center(), galley, FOLDER_TEXT());
 }
 
 /// `.toggle` switch, 34 x 19.
 pub fn toggle(ui: &mut Ui, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(34.0, 19.0), Sense::click());
-    let bg = if on { TOGGLE_ON } else { TOGGLE_OFF };
+    let bg = if on { TOGGLE_ON() } else { TOGGLE_OFF() };
     ui.painter().rect_filled(rect, cr(10), bg);
-    let knob_color = if on { TOGGLE_KNOB_ON } else { TOGGLE_KNOB_OFF };
+    let knob_color = if on {
+        TOGGLE_KNOB_ON()
+    } else {
+        TOGGLE_KNOB_OFF()
+    };
     let x = if on {
         rect.right() - 2.0 - 7.5
     } else {
@@ -335,8 +343,8 @@ pub fn toggle(ui: &mut Ui, on: bool) -> Response {
 /// Styled text input (`.search` / `.field input` / `textarea`).
 pub fn input(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str, width: f32) -> Response {
     let inner = Frame::new()
-        .fill(INPUT_BG)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .fill(INPUT_BG())
+        .stroke(Stroke::new(1.0_f32, LINE()))
         .corner_radius(cr(7))
         .inner_margin(Margin::symmetric(9, 7))
         .show(ui, |ui| {
@@ -347,8 +355,8 @@ pub fn input(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str, width: f32)
                     .frame(false)
                     .desired_width(f32::INFINITY)
                     .font(sans(10.0))
-                    .text_color(TEXT)
-                    .hint_text(RichText::new(hint).font(sans(10.0)).color(DIM)),
+                    .text_color(TEXT())
+                    .hint_text(RichText::new(hint).font(sans(10.0)).color(DIM())),
             )
         });
     inner.inner
@@ -364,8 +372,8 @@ pub fn secret_input(
     width: f32,
 ) -> Response {
     let inner = Frame::new()
-        .fill(INPUT_BG)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .fill(INPUT_BG())
+        .stroke(Stroke::new(1.0_f32, LINE()))
         .corner_radius(cr(7))
         .inner_margin(Margin::symmetric(9, 7))
         .show(ui, |ui| {
@@ -377,8 +385,8 @@ pub fn secret_input(
                     .password(true)
                     .desired_width(f32::INFINITY)
                     .font(mono(10.0))
-                    .text_color(TEXT)
-                    .hint_text(RichText::new(hint).font(mono(10.0)).color(DIM)),
+                    .text_color(TEXT())
+                    .hint_text(RichText::new(hint).font(mono(10.0)).color(DIM())),
             )
         });
     inner.inner
@@ -386,8 +394,8 @@ pub fn secret_input(
 
 pub fn text_area(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str, rows: usize) -> Response {
     let inner = Frame::new()
-        .fill(INPUT_BG)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .fill(INPUT_BG())
+        .stroke(Stroke::new(1.0_f32, LINE()))
         .corner_radius(cr(8))
         .inner_margin(Margin::symmetric(10, 9))
         .show(ui, |ui| {
@@ -399,8 +407,8 @@ pub fn text_area(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str, rows: u
                     .desired_rows(rows)
                     .desired_width(f32::INFINITY)
                     .font(sans(10.0))
-                    .text_color(TEXT)
-                    .hint_text(RichText::new(hint).font(sans(10.0)).color(DIM)),
+                    .text_color(TEXT())
+                    .hint_text(RichText::new(hint).font(sans(10.0)).color(DIM())),
             )
         });
     inner.inner
@@ -422,14 +430,14 @@ pub fn select(
     let mut chosen = current.to_owned();
     ui.scope(|ui| {
         let visuals = ui.visuals_mut();
-        visuals.widgets.inactive.weak_bg_fill = INPUT_BG;
-        visuals.widgets.inactive.bg_fill = INPUT_BG;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
+        visuals.widgets.inactive.weak_bg_fill = INPUT_BG();
+        visuals.widgets.inactive.bg_fill = INPUT_BG();
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE());
         visuals.widgets.inactive.corner_radius = cr(7);
-        visuals.widgets.hovered.weak_bg_fill = PANEL2;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, HOVER_LINE);
+        visuals.widgets.hovered.weak_bg_fill = PANEL2();
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, HOVER_LINE());
         visuals.widgets.hovered.corner_radius = cr(7);
-        visuals.override_text_color = Some(TEXT);
+        visuals.override_text_color = Some(TEXT());
         egui::ComboBox::from_id_salt(id)
             .width(width)
             .selected_text(RichText::new(selected_label).font(sans(10.0)))
@@ -448,19 +456,19 @@ pub fn select(
 }
 
 pub fn field_label(ui: &mut Ui, label: &str) {
-    text(ui, label, sans(10.0), MUTED);
+    text(ui, label, sans(10.0), MUTED());
 }
 
 /// `.notice` banner.
 pub fn notice(ui: &mut Ui, message: &str) {
     Frame::new()
-        .fill(NOTICE_BG)
-        .stroke(Stroke::new(1.0_f32, NOTICE_LINE))
+        .fill(NOTICE_BG())
+        .stroke(Stroke::new(1.0_f32, NOTICE_LINE()))
         .corner_radius(cr(9))
         .inner_margin(Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            wrapped(ui, message, sans(10.0), NOTICE_TEXT);
+            wrapped(ui, message, sans(10.0), NOTICE_TEXT());
         });
 }
 
@@ -471,7 +479,7 @@ pub fn empty_action(ui: &mut Ui, message: &str, label: &str) -> bool {
     let galley = ui.painter().layout(
         message.to_owned(),
         sans(11.0),
-        MUTED,
+        MUTED(),
         (width - 32.0).max(40.0),
     );
     let (rect, _) =
@@ -481,7 +489,7 @@ pub fn empty_action(ui: &mut Ui, message: &str, label: &str) -> bool {
         ui,
         egui::pos2(rect.center().x, rect.top() + 30.0 + galley_height / 2.0),
         galley,
-        MUTED,
+        MUTED(),
     );
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -500,12 +508,12 @@ pub fn empty(ui: &mut Ui, message: &str) {
     let galley = ui.painter().layout(
         message.to_owned(),
         sans(11.0),
-        MUTED,
+        MUTED(),
         (width - 32.0).max(40.0),
     );
     let (rect, _) =
         ui.allocate_exact_size(Vec2::new(width, 64.0 + galley.size().y), Sense::hover());
-    centered_galley(ui, rect.center(), galley, MUTED);
+    centered_galley(ui, rect.center(), galley, MUTED());
 }
 
 /// `.summaryline` with a leading marker and optional code span.
@@ -513,15 +521,15 @@ pub fn summary_line(ui: &mut Ui, marker: &str, marker_color: Color32, body: &str
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         text(ui, marker, sans(10.0), marker_color);
-        wrapped(ui, body, sans(10.0), SUMMARY_TEXT);
+        wrapped(ui, body, sans(10.0), SUMMARY_TEXT());
     });
 }
 
 pub fn summary_code_line(ui: &mut Ui, marker: &str, label: &str, code: &str, code_color: Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
-        text(ui, marker, sans(10.0), DIM);
-        text(ui, label, sans(10.0), SUMMARY_TEXT);
+        text(ui, marker, sans(10.0), DIM());
+        text(ui, label, sans(10.0), SUMMARY_TEXT());
         text(ui, code, mono(9.0), code_color);
     });
 }

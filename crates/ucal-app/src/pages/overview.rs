@@ -139,16 +139,16 @@ fn repo_head(
     actions: &mut Vec<Action>,
 ) {
     let response = Frame::new()
-        .fill(REPOHEAD)
+        .fill(REPOHEAD())
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                text(ui, "▱", sans(10.0), MUTED);
-                text(ui, project_name.to_string(), sans(10.0), TEXT);
-                text(ui, format!("· {project_path}"), mono(9.0), DIM);
+                text(ui, "▱", sans(10.0), MUTED());
+                text(ui, project_name.to_string(), sans(10.0), TEXT());
+                text(ui, format!("· {project_path}"), mono(9.0), DIM());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let id = app.selected_project.clone();
@@ -158,8 +158,8 @@ fn repo_head(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 3.0, GREEN);
-                        text(ui, "WORKSPACE READY", mono(9.0), GREEN);
+                        ui.painter().circle_filled(rect.center(), 3.0, GREEN());
+                        text(ui, "WORKSPACE READY", mono(9.0), GREEN());
                     });
                 });
             });
@@ -168,7 +168,7 @@ fn repo_head(
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, LINE),
+        Stroke::new(1.0_f32, LINE()),
     );
 }
 
@@ -204,14 +204,14 @@ fn focus_summary(app: &AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             ui.spacing_mut().item_spacing.x = 7.0;
             if let Some(agent) = &agent {
                 agent_chip(ui, &agent.icon, agent.style.chip(), 24.0);
-                text(ui, agent.name.clone(), bold(11.0), TEXT);
+                text(ui, agent.name.clone(), bold(11.0), TEXT());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 status_badge(ui, session.status);
             });
         });
         ui.add_space(10.0);
-        wrapped(ui, session.title.clone(), semi(12.0), TEXT);
+        wrapped(ui, session.title.clone(), semi(12.0), TEXT());
         ui.add_space(12.0);
         text(
             ui,
@@ -220,19 +220,19 @@ fn focus_summary(app: &AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 project.as_ref().map(|p| p.name.as_str()).unwrap_or("")
             ),
             mono(9.0),
-            DIM,
+            DIM(),
         );
         ui.add_space(8.0);
-        summary_line(ui, "✓", GREEN, &session.detail);
+        summary_line(ui, "✓", GREEN(), &session.detail);
         ui.add_space(8.0);
         summary_code_line(
             ui,
             "↳",
             "Working directory:",
             project.as_ref().map(|p| p.path.as_str()).unwrap_or(""),
-            CODE,
+            CODE(),
         );
-        summary_code_line(ui, "↳", "Git branch:", &session.branch, CODE);
+        summary_code_line(ui, "↳", "Git branch:", &session.branch, CODE());
         ui.add_space(13.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
@@ -291,7 +291,7 @@ fn quick_launch(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     "Starts the selected CLI in its own session and chosen project directory. In this prototype, launch is simulated."
                 },
                 sans(9.0),
-                DIM,
+                DIM(),
             );
         });
     });
@@ -301,16 +301,16 @@ fn full_width_button(ui: &mut Ui, label: &str) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 35.0), Sense::click());
     let fill = if response.hovered() {
-        PRIMARY_HOVER
+        PRIMARY_HOVER()
     } else {
-        PRIMARY_BG
+        PRIMARY_BG()
     };
     ui.painter().rect_filled(rect, cr(8), fill);
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), bold(13.0), PRIMARY_TEXT);
+        .layout_no_wrap(label.to_owned(), bold(13.0), PRIMARY_TEXT());
     let position = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(position, galley, PRIMARY_TEXT);
+    ui.painter().galley(position, galley, PRIMARY_TEXT());
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -362,7 +362,7 @@ fn broadcast(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                text(ui, "Targets:", sans(9.0), MUTED);
+                text(ui, "Targets:", sans(9.0), MUTED());
                 text(
                     ui,
                     format!(
@@ -370,7 +370,7 @@ fn broadcast(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                         if targeted == 1 { "" } else { "s" }
                     ),
                     bold(9.0),
-                    if targeted == 0 { MUTED } else { GREEN },
+                    if targeted == 0 { MUTED() } else { GREEN() },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if button(ui, "Send to selected ↗", BtnKind::Ghost).clicked() {

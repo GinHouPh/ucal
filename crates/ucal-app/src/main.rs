@@ -49,6 +49,14 @@ impl eframe::App for UcalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let mut actions: Vec<Action> = Vec::new();
 
+        // The palette follows the stored preference, so the toggle takes effect
+        // on the next frame rather than after a restart.
+        let want_light = !self.state.settings().theme;
+        if theme::light_mode() != want_light {
+            theme::set_light(want_light);
+            theme::apply_style(ctx);
+        }
+
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             actions.push(Action::QuickSwitch);
         }
@@ -67,15 +75,21 @@ impl eframe::App for UcalApp {
             actions.push(Action::ConfirmModal);
         }
 
+        // Paint the whole window first. Panels are opaque, but a gap between two
+        // of them would otherwise reveal the platform clear colour, which looks
+        // like a black bar on a light palette.
+        ctx.layer_painter(egui::LayerId::background())
+            .rect_filled(ctx.content_rect(), 0, BG());
+
         egui::TopBottomPanel::top("ucal-top")
             .exact_height(60.0)
-            .frame(Frame::new().fill(TOP))
+            .frame(Frame::new().fill(TOP()))
             .show(ctx, |ui| {
                 top_bar(&mut self.state, ui, &mut actions);
                 ui.painter().hline(
                     ui.max_rect().x_range(),
                     ui.max_rect().bottom() - 0.5,
-                    Stroke::new(1.0_f32, LINE),
+                    Stroke::new(1.0_f32, LINE()),
                 );
             });
 
@@ -87,7 +101,7 @@ impl eframe::App for UcalApp {
         egui::SidePanel::left("ucal-rail")
             .exact_width(rail_width)
             .resizable(false)
-            .frame(Frame::new().fill(BG).inner_margin(Margin {
+            .frame(Frame::new().fill(BG()).inner_margin(Margin {
                 left: 10,
                 right: 0,
                 top: 10,
@@ -98,7 +112,7 @@ impl eframe::App for UcalApp {
             });
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG))
+            .frame(Frame::new().fill(BG()))
             .show(ctx, |ui| {
                 if let Some(error) = self.state.snapshot.error.clone() {
                     crate::widgets::pad(ui, 28, 8, |ui| {
@@ -106,7 +120,7 @@ impl eframe::App for UcalApp {
                             ui,
                             format!("Engine: {error}"),
                             crate::theme::sans(10.0),
-                            crate::theme::RED,
+                            crate::theme::RED(),
                         );
                     });
                 }
@@ -201,15 +215,15 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(10.0);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        text(ui, "ucal", black(15.0), TEXT);
-        text(ui, "UNIVERSAL CLI AGENT LAUNCHER", mono(9.0), DIM);
+        text(ui, "ucal", black(15.0), TEXT());
+        text(ui, "UNIVERSAL CLI AGENT LAUNCHER", mono(9.0), DIM());
     });
     ui.add_space(27.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        text(ui, "Workspace", sans(12.0), MUTED);
-        text(ui, "/", sans(12.0), DIM);
-        text(ui, app.page.breadcrumb(), bold(12.0), TEXT);
+        text(ui, "Workspace", sans(12.0), MUTED());
+        text(ui, "/", sans(12.0), DIM());
+        text(ui, app.page.breadcrumb(), bold(12.0), TEXT());
     });
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -246,12 +260,12 @@ fn logo(ui: &mut Ui, size: f32) {
 
 fn avatar(ui: &mut Ui, initial: &str) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 14.0, AVATAR_BG);
+    ui.painter().circle_filled(rect.center(), 14.0, AVATAR_BG());
     let galley = ui
         .painter()
-        .layout_no_wrap(initial.to_owned(), bold(11.0), AVATAR_TEXT);
+        .layout_no_wrap(initial.to_owned(), bold(11.0), AVATAR_TEXT());
     let position = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(position, galley, AVATAR_TEXT);
+    ui.painter().galley(position, galley, AVATAR_TEXT());
 }
 
 /// `.btn` with the `⌕ Search anything` label and inline `Ctrl K` key badge.
@@ -259,10 +273,10 @@ fn search_button(ui: &mut Ui) -> Response {
     let key_font = mono(9.0);
     let label = ui
         .painter()
-        .layout_no_wrap("⚲  Search anything".to_owned(), sans(12.0), MUTED);
+        .layout_no_wrap("⚲  Search anything".to_owned(), sans(12.0), MUTED());
     let key = ui
         .painter()
-        .layout_no_wrap("Ctrl K".to_owned(), key_font, DIM);
+        .layout_no_wrap("Ctrl K".to_owned(), key_font, DIM());
     let size = Vec2::new(
         label.size().x + key.size().x + 46.0,
         label.size().y.max(key.size().y) + 22.0,
@@ -272,11 +286,11 @@ fn search_button(ui: &mut Ui) -> Response {
     ui.painter().rect(
         rect,
         cr(8),
-        PANEL,
-        Stroke::new(1.0_f32, if hovered { HOVER_LINE } else { LINE }),
+        PANEL(),
+        Stroke::new(1.0_f32, if hovered { HOVER_LINE() } else { LINE() }),
         egui::StrokeKind::Inside,
     );
-    let color = if hovered { TEXT } else { MUTED };
+    let color = if hovered { TEXT() } else { MUTED() };
     let label = ui
         .painter()
         .layout_no_wrap("⚲  Search anything".to_owned(), sans(12.0), color);
@@ -300,7 +314,7 @@ fn search_button(ui: &mut Ui) -> Response {
         egui::StrokeKind::Inside,
     );
     ui.painter()
-        .galley(key_rect.center() - key.size() / 2.0, key, DIM);
+        .galley(key_rect.center() - key.size() / 2.0, key, DIM());
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -331,8 +345,11 @@ fn main() -> eframe::Result<()> {
         "UCAL",
         options,
         Box::new(move |creation| {
-            theme::install(&creation.egui_ctx);
+            theme::install_fonts(&creation.egui_ctx);
             let mut app = UcalApp::new(state);
+            // The stored preference decides the palette before the first frame.
+            theme::set_light(!app.state.settings().theme);
+            theme::apply_style(&creation.egui_ctx);
             if let Some(error) = startup_error {
                 app.state.notify(error);
             }

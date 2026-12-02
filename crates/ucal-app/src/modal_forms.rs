@@ -259,16 +259,16 @@ pub fn body(
                 ui.painter().rect(
                     rect,
                     cr(7),
-                    INPUT_BG,
-                    eframe::egui::Stroke::new(1.0_f32, LINE),
+                    INPUT_BG(),
+                    eframe::egui::Stroke::new(1.0_f32, LINE()),
                     eframe::egui::StrokeKind::Inside,
                 );
                 let galley =
                     ui.painter()
-                        .layout_no_wrap(format!("{command} --version"), sans(10.0), DIM);
+                        .layout_no_wrap(format!("{command} --version"), sans(10.0), DIM());
                 let position =
                     eframe::egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y / 2.0);
-                ui.painter().galley(position, galley, DIM);
+                ui.painter().galley(position, galley, DIM());
             });
             hint(
                 ui,
@@ -345,7 +345,7 @@ pub fn body(
                         ui,
                         "None declared. Secret values live in the OS keychain, never in the profile.".to_string(),
                         sans(9.5),
-                        DIM,
+                        DIM(),
                     );
                 }
                 for variable in &declared {
@@ -361,14 +361,14 @@ pub fn body(
                             } else {
                                 "Missing"
                             },
-                            if variable.has_value { GREEN } else { AMBER },
+                            if variable.has_value { GREEN() } else { AMBER() },
                             if variable.has_value {
-                                GREEN_BG
+                                GREEN_BG()
                             } else {
-                                AMBER_BG
+                                AMBER_BG()
                             },
                         );
-                        text(ui, variable.name.clone(), mono(9.5), TEXT);
+                        text(ui, variable.name.clone(), mono(9.5), TEXT());
                         let draft = values.entry(variable.secret.clone()).or_default();
                         secret_input(ui, "m-profile-secret", draft, "value", 120.0);
                         if button(ui, "Save", BtnKind::Mini).clicked() {
@@ -518,11 +518,11 @@ fn nav_slot(
     );
     let (bg, stroke) = if selected {
         (
-            CHOICE_SEL_BG,
-            eframe::egui::Stroke::new(1.0_f32, CHOICE_SEL_LINE),
+            CHOICE_SEL_BG(),
+            eframe::egui::Stroke::new(1.0_f32, CHOICE_SEL_LINE()),
         )
     } else {
-        (CHOICE_BG, eframe::egui::Stroke::new(1.0_f32, LINE))
+        (CHOICE_BG(), eframe::egui::Stroke::new(1.0_f32, LINE()))
     };
     ui.painter()
         .rect(rect, cr(8), bg, stroke, eframe::egui::StrokeKind::Inside);
@@ -537,9 +537,14 @@ fn nav_slot(
             ui.set_clip_rect(inner);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                text(ui, title.to_string(), sans(11.0), TEXT);
+                text(ui, title.to_string(), sans(11.0), TEXT());
                 ui.add_space(2.0);
-                text(ui, format!("Open {}", title.to_lowercase()), sans(9.0), DIM);
+                text(
+                    ui,
+                    format!("Open {}", title.to_lowercase()),
+                    sans(9.0),
+                    DIM(),
+                );
             });
         },
     );
@@ -549,9 +554,9 @@ fn nav_slot(
 fn detail(ui: &mut Ui, label: &str, value: &str, strong: bool) {
     field(ui, label, |ui| {
         if strong {
-            wrapped(ui, value.to_string(), bold(11.0), TEXT);
+            wrapped(ui, value.to_string(), bold(11.0), TEXT());
         } else {
-            wrapped(ui, value.to_string(), sans(11.0), MUTED);
+            wrapped(ui, value.to_string(), sans(11.0), MUTED());
         }
     });
 }
@@ -563,11 +568,11 @@ fn shortcut(ui: &mut Ui, keys: &str, action: &str) {
         .show(ui, |ui| {
             ui.set_width((width - 32.0).max(80.0));
             ui.horizontal(|ui| {
-                text(ui, keys.to_string(), bold(11.0), TEXT);
+                text(ui, keys.to_string(), bold(11.0), TEXT());
                 ui.with_layout(
                     eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
                     |ui| {
-                        text(ui, action.to_string(), sans(10.0), MUTED);
+                        text(ui, action.to_string(), sans(10.0), MUTED());
                     },
                 );
             });
@@ -576,11 +581,11 @@ fn shortcut(ui: &mut Ui, keys: &str, action: &str) {
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        eframe::egui::Stroke::new(1.0_f32, SETTING_LINE),
+        eframe::egui::Stroke::new(1.0_f32, SETTING_LINE()),
     );
 }
 
 fn hint(ui: &mut Ui, message: &str) {
     ui.add_space(2.0);
-    wrapped(ui, message, sans(9.0), DIM);
+    wrapped(ui, message, sans(9.0), DIM());
 }

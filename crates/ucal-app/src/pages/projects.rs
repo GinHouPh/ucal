@@ -81,12 +81,12 @@ fn static_row(ui: &mut Ui, title: &str, description: &str, value: &str) {
                 ui.vertical(|ui| {
                     ui.set_width((width - 32.0 - 120.0).max(80.0));
                     ui.spacing_mut().item_spacing = eframe::egui::Vec2::ZERO;
-                    text(ui, title, bold(11.0), TEXT);
+                    text(ui, title, bold(11.0), TEXT());
                     ui.add_space(4.0);
-                    wrapped(ui, description, sans(9.0), MUTED);
+                    wrapped(ui, description, sans(9.0), MUTED());
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    text(ui, value.to_string(), sans(10.0), GREEN);
+                    text(ui, value.to_string(), sans(10.0), GREEN());
                 });
             });
         })
@@ -94,6 +94,6 @@ fn static_row(ui: &mut Ui, title: &str, description: &str, value: &str) {
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        eframe::egui::Stroke::new(1.0_f32, SETTING_LINE),
+        eframe::egui::Stroke::new(1.0_f32, SETTING_LINE()),
     );
 }

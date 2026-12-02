@@ -15,8 +15,8 @@ pub fn card_shell(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
     ui.painter().rect(
         rect,
         cr(10),
-        SESSION_BG,
-        Stroke::new(1.0_f32, SESSION_LINE),
+        SESSION_BG(),
+        Stroke::new(1.0_f32, SESSION_LINE()),
         egui::StrokeKind::Inside,
     );
     let inner = rect.shrink(14.0);
@@ -40,28 +40,28 @@ pub fn agent_card(ui: &mut Ui, agent: &Agent, actions: &mut Vec<Action>, rect: R
             agent_chip(ui, &agent.icon, agent.style.chip(), 24.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                text(ui, agent.name.clone(), bold(12.0), TEXT);
-                text(ui, agent.vendor.clone(), sans(9.0), DIM);
+                text(ui, agent.name.clone(), bold(12.0), TEXT());
+                text(ui, agent.vendor.clone(), sans(9.0), DIM());
             });
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 if agent.installed {
-                    crate::widgets::badge(ui, "Detected", GREEN, GREEN_BG);
+                    crate::widgets::badge(ui, "Detected", GREEN(), GREEN_BG());
                 } else {
-                    crate::widgets::badge(ui, "Not detected", AMBER, AMBER_BG);
+                    crate::widgets::badge(ui, "Not detected", AMBER(), AMBER_BG());
                 }
             });
         });
         ui.add_space(10.0);
-        wrapped(ui, agent.description.clone(), sans(10.0), MUTED);
+        wrapped(ui, agent.description.clone(), sans(10.0), MUTED());
         ui.add_space(9.0);
-        hline_local(ui, SESSION_LINE);
+        hline_local(ui, SESSION_LINE());
         ui.add_space(8.0);
-        text(ui, format!("COMMAND   {}", agent.command), mono(9.0), DIM);
-        text(ui, format!("VERSION   {}", agent.version), mono(9.0), DIM);
+        text(ui, format!("COMMAND   {}", agent.command), mono(9.0), DIM());
+        text(ui, format!("VERSION   {}", agent.version), mono(9.0), DIM());
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let color = if agent.enabled { GREEN } else { DIM };
+            let color = if agent.enabled { GREEN() } else { DIM() };
             let (marker, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
             ui.painter().circle_filled(marker.center(), 3.0, color);
             text(
@@ -72,7 +72,7 @@ pub fn agent_card(ui: &mut Ui, agent: &Agent, actions: &mut Vec<Action>, rect: R
                     "Disabled"
                 },
                 sans(9.0),
-                GREEN,
+                GREEN(),
             );
         });
         ui.add_space(9.0);
@@ -111,14 +111,14 @@ pub fn project_card(
     card_shell(ui, rect, |ui| {
         folder_chip(ui, 27.0);
         ui.add_space(12.0);
-        text(ui, project.name.clone(), bold(12.0), TEXT);
+        text(ui, project.name.clone(), bold(12.0), TEXT());
         ui.add_space(4.0);
-        wrapped(ui, project.path.clone(), sans(10.0), MUTED);
+        wrapped(ui, project.path.clone(), sans(10.0), MUTED());
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 13.0;
-            text(ui, format!("{sessions} sessions"), mono(9.0), DIM);
-            text(ui, format!("⎇ {}", project.branch), mono(9.0), DIM);
+            text(ui, format!("{sessions} sessions"), mono(9.0), DIM());
+            text(ui, format!("⎇ {}", project.branch), mono(9.0), DIM());
         });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -149,9 +149,9 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
     card_shell(ui, rect, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            agent_chip(ui, "◈", AGENT_PROFILE, 24.0);
+            agent_chip(ui, "◈", AGENT_PROFILE(), 24.0);
             if profile.agent_missing {
-                crate::widgets::badge(ui, "Agent missing", AMBER, AMBER_BG);
+                crate::widgets::badge(ui, "Agent missing", AMBER(), AMBER_BG());
             } else {
                 crate::widgets::badge(
                     ui,
@@ -160,19 +160,19 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
                     } else {
                         "Saved"
                     },
-                    GREEN,
-                    GREEN_BG,
+                    GREEN(),
+                    GREEN_BG(),
                 );
             }
         });
         ui.add_space(11.0);
-        text(ui, profile.name.clone(), bold(12.0), TEXT);
+        text(ui, profile.name.clone(), bold(12.0), TEXT());
         ui.add_space(4.0);
-        wrapped(ui, profile.desc.clone(), sans(10.0), MUTED);
+        wrapped(ui, profile.desc.clone(), sans(10.0), MUTED());
         ui.add_space(9.0);
-        hline_local(ui, SESSION_LINE);
+        hline_local(ui, SESSION_LINE());
         ui.add_space(8.0);
-        text(ui, format!("SHELL   {}", profile.shell), mono(9.0), DIM);
+        text(ui, format!("SHELL   {}", profile.shell), mono(9.0), DIM());
         text(
             ui,
             format!(
@@ -184,7 +184,7 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
                 }
             ),
             mono(9.0),
-            DIM,
+            DIM(),
         );
         text(
             ui,
@@ -193,7 +193,7 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
                 if profile.readonly { "Yes" } else { "No" }
             ),
             mono(9.0),
-            DIM,
+            DIM(),
         );
         if !profile.variables.is_empty() {
             let missing = profile
@@ -210,7 +210,12 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
                     profile.variables.len()
                 )
             };
-            text(ui, label, mono(9.0), if missing == 0 { DIM } else { AMBER });
+            text(
+                ui,
+                label,
+                mono(9.0),
+                if missing == 0 { DIM() } else { AMBER() },
+            );
         }
         ui.add_space(9.0);
         let gap = 6.0;
@@ -246,9 +251,9 @@ pub fn setting_row(
                 ui.vertical(|ui| {
                     ui.set_width((width - 32.0 - 54.0).max(80.0));
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    text(ui, title, bold(11.0), TEXT);
+                    text(ui, title, bold(11.0), TEXT());
                     ui.add_space(4.0);
-                    wrapped(ui, description, sans(9.0), MUTED);
+                    wrapped(ui, description, sans(9.0), MUTED());
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if toggle(ui, on).clicked() {
@@ -261,7 +266,7 @@ pub fn setting_row(
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, SETTING_LINE),
+        Stroke::new(1.0_f32, SETTING_LINE()),
     );
 }
 
@@ -275,7 +280,7 @@ pub fn hline_local(ui: &mut Ui, color: Color32) {
 pub fn table_header(ui: &mut Ui, headers: &[&str], fractions: &[f32]) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0, TH_BG);
+    ui.painter().rect_filled(rect, 0, TH_BG());
     let mut x = rect.left();
     for (index, header) in headers.iter().enumerate() {
         let cell_width = width * fractions[index];
@@ -290,7 +295,7 @@ pub fn table_header(ui: &mut Ui, headers: &[&str], fractions: &[f32]) {
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.set_clip_rect(inner);
-                text(ui, header.to_uppercase(), mono(9.0), DIM);
+                text(ui, header.to_uppercase(), mono(9.0), DIM());
             },
         );
         x += cell_width;
@@ -298,7 +303,7 @@ pub fn table_header(ui: &mut Ui, headers: &[&str], fractions: &[f32]) {
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, LINE),
+        Stroke::new(1.0_f32, LINE()),
     );
 }
 
@@ -307,7 +312,7 @@ pub fn table_row(ui: &mut Ui, height: f32, fractions: &[f32], add: impl FnOnce(&
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     if response.hovered() {
-        ui.painter().rect_filled(rect, 0, ROW_HOVER);
+        ui.painter().rect_filled(rect, 0, ROW_HOVER());
     }
     let mut cells = Vec::with_capacity(fractions.len());
     let mut x = rect.left();
@@ -323,7 +328,7 @@ pub fn table_row(ui: &mut Ui, height: f32, fractions: &[f32], add: impl FnOnce(&
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, TD_LINE),
+        Stroke::new(1.0_f32, TD_LINE()),
     );
 }
 
@@ -354,9 +359,9 @@ pub fn choice_slot(
 ) -> eframe::egui::Response {
     let response = ui.interact(rect, ui.id().with(("choice", title)), Sense::click());
     let (bg, stroke) = if selected {
-        (CHOICE_SEL_BG, Stroke::new(1.0_f32, CHOICE_SEL_LINE))
+        (CHOICE_SEL_BG(), Stroke::new(1.0_f32, CHOICE_SEL_LINE()))
     } else {
-        (CHOICE_BG, Stroke::new(1.0_f32, LINE))
+        (CHOICE_BG(), Stroke::new(1.0_f32, LINE()))
     };
     ui.painter()
         .rect(rect, cr(8), bg, stroke, egui::StrokeKind::Inside);
@@ -371,9 +376,9 @@ pub fn choice_slot(
             agent_chip(ui, glyph, style, 22.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                text(ui, title.to_string(), sans(11.0), TEXT);
+                text(ui, title.to_string(), sans(11.0), TEXT());
                 ui.add_space(2.0);
-                text(ui, subtitle.to_string(), sans(9.0), DIM);
+                text(ui, subtitle.to_string(), sans(9.0), DIM());
             });
         },
     );

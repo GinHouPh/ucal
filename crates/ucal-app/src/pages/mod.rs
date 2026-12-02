@@ -42,37 +42,40 @@ pub fn stats_row(app: &AppState, ui: &mut Ui) {
             "Active sessions",
             "◉",
             format!("{:02}", app.active_count()),
-            crate::theme::TEXT,
-            vec![(running, crate::theme::GREEN), (waiting, crate::theme::DIM)],
+            crate::theme::TEXT(),
+            vec![
+                (running, crate::theme::GREEN()),
+                (waiting, crate::theme::DIM()),
+            ],
         ),
         (
             "Projects",
             "▦",
             format!("{:02}", app.projects().len()),
-            crate::theme::TEXT,
-            vec![("Local project workspaces".into(), crate::theme::DIM)],
+            crate::theme::TEXT(),
+            vec![("Local project workspaces".into(), crate::theme::DIM())],
         ),
         (
             "Available agents",
             "◇",
             format!("{:02}", app.available_agent_count()),
-            crate::theme::TEXT,
-            vec![(missing, crate::theme::DIM)],
+            crate::theme::TEXT(),
+            vec![(missing, crate::theme::DIM())],
         ),
         (
             "Workspace health",
             "↗",
             "Healthy".into(),
-            crate::theme::GREEN,
+            crate::theme::GREEN(),
             if app.is_live() {
                 vec![
-                    ("Live PTY sessions".into(), crate::theme::GREEN),
-                    ("local store on disk".into(), crate::theme::DIM),
+                    ("Live PTY sessions".into(), crate::theme::GREEN()),
+                    ("local store on disk".into(), crate::theme::DIM()),
                 ]
             } else {
                 vec![
-                    ("Local prototype state".into(), crate::theme::DIM),
-                    ("no live process checks".into(), crate::theme::DIM),
+                    ("Local prototype state".into(), crate::theme::DIM()),
+                    ("no live process checks".into(), crate::theme::DIM()),
                 ]
             },
         ),

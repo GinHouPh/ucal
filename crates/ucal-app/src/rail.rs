@@ -10,8 +10,8 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     let collapsed = app.sidebar_collapsed;
     let height = (ui.available_height() - 10.0).max(220.0);
     egui::Frame::new()
-        .fill(SIDE_RAIL)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .fill(SIDE_RAIL())
+        .stroke(Stroke::new(1.0_f32, LINE()))
         .corner_radius(cr(16))
         .inner_margin(egui::Margin::symmetric(if collapsed { 7 } else { 10 }, 13))
         .shadow(egui::epaint::Shadow {
@@ -109,13 +109,13 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                                 },
                                 mono(9.0),
                                 if app.engine_label == "live" {
-                                    GREEN
+                                    GREEN()
                                 } else {
-                                    DIM
+                                    DIM()
                                 },
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                text(ui, "v0.2.0", mono(9.0), DIM);
+                                text(ui, "v0.2.0", mono(9.0), DIM());
                             });
                         });
                     })
@@ -123,7 +123,7 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 ui.painter().hline(
                     version.rect.x_range(),
                     version.rect.top() - 0.5,
-                    Stroke::new(1.0_f32, LINE),
+                    Stroke::new(1.0_f32, LINE()),
                 );
                 if nav_item(ui, "?", "Help & shortcuts", false, None, collapsed).clicked() {
                     actions.push(Action::Help);
@@ -170,14 +170,14 @@ fn brand(ui: &mut Ui, collapsed: bool) {
             if !collapsed {
                 let name = ui
                     .painter()
-                    .layout_no_wrap("ucal".to_owned(), black(14.0), TEXT);
+                    .layout_no_wrap("ucal".to_owned(), black(14.0), TEXT());
                 ui.painter().galley(
                     egui::pos2(
                         logo_rect.right() + 10.0,
                         rect.center().y - name.size().y / 2.0,
                     ),
                     name,
-                    TEXT,
+                    TEXT(),
                 );
             }
         })
@@ -185,7 +185,7 @@ fn brand(ui: &mut Ui, collapsed: bool) {
     ui.painter().hline(
         response.rect.x_range().shrink(0.0),
         response.rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, BRAND_LINE),
+        Stroke::new(1.0_f32, BRAND_LINE()),
     );
     ui.add_space(7.0);
 }
@@ -203,7 +203,7 @@ fn nav_label(ui: &mut Ui, label: &str, action: Option<&str>) -> Option<bool> {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                text(ui, label.to_uppercase(), mono(9.0), DIM);
+                text(ui, label.to_uppercase(), mono(9.0), DIM());
                 if let Some(glyph) = action {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if button(ui, glyph, BtnKind::Small).clicked() {
@@ -229,16 +229,16 @@ fn nav_item(
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let hovered = response.hovered();
     if active {
-        ui.painter().rect_filled(rect, cr(8), NAV_ACTIVE_BG);
+        ui.painter().rect_filled(rect, cr(8), NAV_ACTIVE_BG());
     } else if hovered {
-        ui.painter().rect_filled(rect, cr(8), PANEL2);
+        ui.painter().rect_filled(rect, cr(8), PANEL2());
     }
     let color = if active {
-        NAV_ACTIVE_TEXT
+        NAV_ACTIVE_TEXT()
     } else if hovered {
-        TEXT
+        TEXT()
     } else {
-        MUTED
+        MUTED()
     };
     let glyph_galley = ui
         .painter()
@@ -268,14 +268,14 @@ fn nav_item(
             color,
         );
         if let Some(badge) = badge {
-            let galley = ui.painter().layout_no_wrap(badge, mono(10.0), DIM);
+            let galley = ui.painter().layout_no_wrap(badge, mono(10.0), DIM());
             ui.painter().galley(
                 egui::pos2(
                     rect.right() - 10.0 - galley.size().x,
                     rect.center().y - galley.size().y / 2.0,
                 ),
                 galley,
-                DIM,
+                DIM(),
             );
         }
     }
@@ -295,7 +295,7 @@ fn nav_item(
 fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, width: f32) -> String {
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font.clone(), TEXT);
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT());
     if galley.size().x <= width {
         return text.to_owned();
     }
@@ -304,7 +304,7 @@ fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, width: f32) -> Str
         let candidate = format!("{result}{character}…");
         let measured = ui
             .painter()
-            .layout_no_wrap(candidate.clone(), font.clone(), TEXT);
+            .layout_no_wrap(candidate.clone(), font.clone(), TEXT());
         if measured.size().x > width {
             break;
         }
@@ -327,7 +327,7 @@ fn project_item(
     let height = if collapsed { 43.0 } else { 47.0 };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     if selected || response.hovered() {
-        ui.painter().rect_filled(rect, cr(8), PANEL2);
+        ui.painter().rect_filled(rect, cr(8), PANEL2());
     }
     let chip = 20.0;
     let chip_size = if collapsed { 27.0 } else { chip };
@@ -339,40 +339,42 @@ fn project_item(
             Vec2::splat(chip_size),
         )
     };
-    ui.painter().rect_filled(chip_rect, cr(6), FOLDER_BG);
+    ui.painter().rect_filled(chip_rect, cr(6), FOLDER_BG());
     let folder = ui
         .painter()
-        .layout_no_wrap("▱".to_owned(), sans(chip_size * 0.55), FOLDER_TEXT);
+        .layout_no_wrap("▱".to_owned(), sans(chip_size * 0.55), FOLDER_TEXT());
     ui.painter().galley(
         chip_rect.center() - folder.size() / 2.0,
         folder,
-        FOLDER_TEXT,
+        FOLDER_TEXT(),
     );
     if !collapsed {
         let available = rect.right() - 10.0 - 34.0 - (chip_rect.right() + 8.0);
         let name = truncate_to_width(ui, name, semi(11.0), available.max(24.0));
-        let name_galley = ui.painter().layout_no_wrap(name, semi(11.0), TEXT);
+        let name_galley = ui.painter().layout_no_wrap(name, semi(11.0), TEXT());
         ui.painter().galley(
             egui::pos2(chip_rect.right() + 8.0, rect.top() + 9.0),
             name_galley,
-            TEXT,
+            TEXT(),
         );
-        let path_galley = ui.painter().layout_no_wrap(path.to_owned(), mono(9.0), DIM);
+        let path_galley = ui
+            .painter()
+            .layout_no_wrap(path.to_owned(), mono(9.0), DIM());
         ui.painter().galley(
             egui::pos2(chip_rect.right() + 8.0, rect.top() + 26.0),
             path_galley,
-            DIM,
+            DIM(),
         );
         let count_galley = ui
             .painter()
-            .layout_no_wrap(count.to_string(), mono(9.0), GREEN);
+            .layout_no_wrap(count.to_string(), mono(9.0), GREEN());
         ui.painter().galley(
             egui::pos2(
                 rect.right() - 10.0 - count_galley.size().x,
                 rect.top() + 10.0,
             ),
             count_galley,
-            GREEN,
+            GREEN(),
         );
     }
     let _ = id;

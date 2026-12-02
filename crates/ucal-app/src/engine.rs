@@ -19,11 +19,11 @@ pub enum AgentStyle {
 impl AgentStyle {
     pub fn chip(self) -> (eframe::egui::Color32, eframe::egui::Color32) {
         match self {
-            Self::Claude => theme::AGENT_CLAUDE,
-            Self::Codex => theme::AGENT_CODEX,
-            Self::Gemini => theme::AGENT_GEMINI,
-            Self::Aider => theme::AGENT_AIDER,
-            Self::Opencode => theme::AGENT_OPENCODE,
+            Self::Claude => theme::AGENT_CLAUDE(),
+            Self::Codex => theme::AGENT_CODEX(),
+            Self::Gemini => theme::AGENT_GEMINI(),
+            Self::Aider => theme::AGENT_AIDER(),
+            Self::Opencode => theme::AGENT_OPENCODE(),
         }
     }
 }

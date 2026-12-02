@@ -12,10 +12,10 @@ use eframe::egui::{
 fn status_colors(status: crate::engine::SessionStatus) -> (Color32, Color32) {
     use crate::engine::SessionStatus::*;
     match status {
-        Running => (GREEN, GREEN_BG),
-        Waiting => (AMBER, AMBER_BG),
-        Done | Exited | Interrupted => (BADGE_DONE_TEXT, BADGE_DONE_BG),
-        Error => (RED, RED_BG),
+        Running => (GREEN(), GREEN_BG()),
+        Waiting => (AMBER(), AMBER_BG()),
+        Done | Exited | Interrupted => (BADGE_DONE_TEXT(), BADGE_DONE_BG()),
+        Error => (RED(), RED_BG()),
     }
 }
 
@@ -34,12 +34,12 @@ pub fn session_card(
 ) {
     let selected = app.selected_session == session.id;
     let stroke = if selected {
-        Stroke::new(1.0_f32, SESSION_FOCUS)
+        Stroke::new(1.0_f32, SESSION_FOCUS())
     } else {
-        Stroke::new(1.0_f32, SESSION_LINE)
+        Stroke::new(1.0_f32, SESSION_LINE())
     };
     let response = Frame::new()
-        .fill(SESSION_BG)
+        .fill(SESSION_BG())
         .stroke(stroke)
         .corner_radius(cr(10))
         .inner_margin(Margin::same(12))
@@ -51,16 +51,16 @@ pub fn session_card(
                 let agent = app.agent(&session.agent);
                 if let Some(agent) = agent {
                     agent_chip(ui, &agent.icon, agent.style.chip(), 24.0);
-                    text(ui, agent.name.clone(), bold(11.0), TEXT);
+                    text(ui, agent.name.clone(), bold(11.0), TEXT());
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     status_badge(ui, session.status);
                 });
             });
             ui.add_space(10.0);
-            wrapped(ui, session.title.clone(), semi(12.0), TEXT);
+            wrapped(ui, session.title.clone(), semi(12.0), TEXT());
             ui.add_space(5.0);
-            wrapped(ui, session.desc.clone(), sans(10.0), MUTED);
+            wrapped(ui, session.desc.clone(), sans(10.0), MUTED());
             ui.add_space(10.0);
             progress(
                 ui,
@@ -68,12 +68,12 @@ pub fn session_card(
                 session.status == crate::engine::SessionStatus::Waiting,
             );
             ui.add_space(9.0);
-            hline(ui, SMETA_LINE);
+            hline(ui, SMETA_LINE());
             ui.add_space(9.0);
             ui.horizontal(|ui| {
-                text(ui, format!("⎇ {}", session.branch), mono(9.0), BRANCH);
+                text(ui, format!("⎇ {}", session.branch), mono(9.0), BRANCH());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    text(ui, session.elapsed.clone(), mono(9.0), DIM);
+                    text(ui, session.elapsed.clone(), mono(9.0), DIM());
                 });
             });
         })
@@ -102,28 +102,28 @@ pub fn activity_row(ui: &mut Ui, activity: &Activity, draw_border: bool) {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.horizontal_top(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(23.0), Sense::hover());
-                ui.painter().rect_filled(rect, cr(7), ACTIVITY_ICO);
+                ui.painter().rect_filled(rect, cr(7), ACTIVITY_ICO());
                 let glyph = ui.painter().layout_no_wrap(
                     activity.kind.glyph().to_owned(),
                     sans(11.0),
-                    GREEN,
+                    GREEN(),
                 );
                 let position = rect.center() - glyph.size() / 2.0;
-                ui.painter().galley(position, glyph, GREEN);
+                ui.painter().galley(position, glyph, GREEN());
                 ui.add_space(9.0);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        text(ui, activity.agent.clone(), bold(10.0), TEXT);
-                        wrapped(ui, activity.text.clone(), sans(10.0), MUTED);
+                        text(ui, activity.agent.clone(), bold(10.0), TEXT());
+                        wrapped(ui, activity.text.clone(), sans(10.0), MUTED());
                     });
                     ui.add_space(3.0);
                     text(
                         ui,
                         format!("{} · {}", activity.time, activity.project),
                         mono(9.0),
-                        DIM,
+                        DIM(),
                     );
                 });
             });
@@ -134,7 +134,7 @@ pub fn activity_row(ui: &mut Ui, activity: &Activity, draw_border: bool) {
         ui.painter().hline(
             (inner.rect.left() + 14.0)..=(inner.rect.right() - 14.0),
             y - 0.5,
-            Stroke::new(1.0_f32, ACTIVITY_LINE),
+            Stroke::new(1.0_f32, ACTIVITY_LINE()),
         );
     }
     let _ = start;
@@ -157,14 +157,14 @@ fn mock_body(ui: &mut Ui, session: &Session, body: Rect, maximized: bool) {
                 ui,
                 session.title.clone(),
                 bold(if maximized { 18.0 } else { 12.0 }),
-                TEXT,
+                TEXT(),
             );
             ui.add_space(8.0);
             wrapped(
                 ui,
                 session.desc.clone(),
                 sans(if maximized { 13.0 } else { 10.0 }),
-                MUTED,
+                MUTED(),
             );
             ui.add_space(10.0);
             progress(
@@ -173,7 +173,7 @@ fn mock_body(ui: &mut Ui, session: &Session, body: Rect, maximized: bool) {
                 session.status == crate::engine::SessionStatus::Waiting,
             );
             ui.add_space(12.0);
-            hline(ui, LIVE_ACTIVITY_LINE);
+            hline(ui, LIVE_ACTIVITY_LINE());
             ui.add_space(9.0);
             text(
                 ui,
@@ -187,7 +187,7 @@ fn mock_body(ui: &mut Ui, session: &Session, body: Rect, maximized: bool) {
                 ui,
                 session.detail.clone(),
                 sans(if maximized { 12.0 } else { 9.0 }),
-                LIVE_ACTIVITY_TEXT,
+                LIVE_ACTIVITY_TEXT(),
             );
         },
     );
@@ -204,26 +204,29 @@ pub fn live_tile(
     let body_pad = if maximized { 20.0 } else { 12.0 };
     let selected = app.selected_session == session.id;
     let stroke = if selected || maximized {
-        Stroke::new(1.0_f32, LIVE_SELECTED)
+        Stroke::new(1.0_f32, LIVE_SELECTED())
     } else {
-        Stroke::new(1.0_f32, LIVE_TILE_LINE)
+        Stroke::new(1.0_f32, LIVE_TILE_LINE())
     };
     ui.painter().rect(
         rect,
         if maximized { cr(0) } else { cr(10) },
-        LIVE_TILE,
+        LIVE_TILE(),
         stroke,
         egui::StrokeKind::Inside,
     );
     let head_height = 41.0;
     let foot_height = 28.0;
     let head = Rect::from_min_size(rect.min, Vec2::new(rect.width(), head_height));
-    ui.painter()
-        .rect_filled(head, if maximized { cr(0) } else { cr(10) }, LIVE_TILE_HEAD);
+    ui.painter().rect_filled(
+        head,
+        if maximized { cr(0) } else { cr(10) },
+        LIVE_TILE_HEAD(),
+    );
     ui.painter().hline(
         rect.x_range(),
         head.bottom() - 0.5,
-        Stroke::new(1.0_f32, SESSION_LINE),
+        Stroke::new(1.0_f32, SESSION_LINE()),
     );
 
     let head_inner = Rect::from_min_max(
@@ -237,16 +240,16 @@ pub fn live_tile(
             if let Some(agent) = app.agent(&session.agent) {
                 agent_chip(ui, &agent.icon, agent.style.chip(), 24.0);
                 ui.spacing_mut().item_spacing.x = 7.0;
-                text(ui, agent.name.clone(), bold(11.0), TEXT);
+                text(ui, agent.name.clone(), bold(11.0), TEXT());
             }
-            text(ui, session.branch.clone(), mono(9.0), DIM);
+            text(ui, session.branch.clone(), mono(9.0), DIM());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let _ = button(ui, "▣ Maximize", BtnKind::Mini);
                 ui.add_space(7.0);
                 status_badge(ui, session.status);
                 if app.focused_tile.as_deref() == Some(session.id.as_str()) {
                     ui.add_space(7.0);
-                    text(ui, "⌨ FOCUS", mono(8.0), GREEN);
+                    text(ui, "⌨ FOCUS", mono(8.0), GREEN());
                 }
             });
         });
@@ -259,7 +262,7 @@ pub fn live_tile(
     ui.painter().hline(
         rect.x_range(),
         foot.top() - 0.5,
-        Stroke::new(1.0_f32, LIVE_ACTIVITY_LINE),
+        Stroke::new(1.0_f32, LIVE_ACTIVITY_LINE()),
     );
     let foot_inner = Rect::from_min_max(
         foot.min + Vec2::new(11.0, 8.0),
@@ -276,10 +279,10 @@ pub fn live_tile(
                     session.branch
                 ),
                 mono(9.0),
-                DIM,
+                DIM(),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                text(ui, session.elapsed.clone(), mono(9.0), DIM);
+                text(ui, session.elapsed.clone(), mono(9.0), DIM());
             });
         });
     });

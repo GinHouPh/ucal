@@ -17,7 +17,7 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
         Order::Middle,
         egui::Id::new("ucal-backdrop"),
     ))
-    .rect_filled(screen, 0, BACKDROP);
+    .rect_filled(screen, 0, BACKDROP());
 
     let mut close = false;
     let mut confirm = false;
@@ -27,8 +27,8 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
             Frame::new()
-                .fill(MODAL_BG)
-                .stroke(Stroke::new(1.0_f32, MODAL_LINE))
+                .fill(MODAL_BG())
+                .stroke(Stroke::new(1.0_f32, MODAL_LINE()))
                 .corner_radius(cr(14))
                 .shadow(egui::epaint::Shadow {
                     offset: [0, 25],
@@ -45,9 +45,9 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                                text(ui, "UCAL WORKSPACE", mono(9.0), GREEN);
+                                text(ui, "UCAL WORKSPACE", mono(9.0), GREEN());
                                 ui.add_space(4.0);
-                                text(ui, modal.title().to_string(), bold(15.0), TEXT);
+                                text(ui, modal.title().to_string(), bold(15.0), TEXT());
                             });
                             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                                 if button(ui, "✕", BtnKind::Icon).clicked() {
@@ -56,7 +56,7 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
                             });
                         });
                     });
-                    hline(ui, LINE);
+                    hline(ui, LINE());
 
                     // .modalbody
                     crate::widgets::pad(ui, 18, 17, |ui| {
@@ -67,7 +67,7 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
                                 crate::modal_forms::body(app, ui, &mut modal, actions);
                             });
                     });
-                    hline(ui, LINE);
+                    hline(ui, LINE());
 
                     // .modalfoot
                     crate::widgets::pad(ui, 18, 15, |ui| {
@@ -138,8 +138,8 @@ pub fn toast(app: &AppState, ctx: &egui::Context) {
                 )
             };
             Frame::new()
-                .fill(alpha(TOAST_BG))
-                .stroke(Stroke::new(1.0_f32, alpha(TOAST_LINE)))
+                .fill(alpha(TOAST_BG()))
+                .stroke(Stroke::new(1.0_f32, alpha(TOAST_LINE())))
                 .corner_radius(cr(9))
                 .inner_margin(Margin::symmetric(14, 11))
                 .show(ui, |ui| {
@@ -147,7 +147,7 @@ pub fn toast(app: &AppState, ctx: &egui::Context) {
                         ui,
                         std::mem::take(&mut toast_text),
                         sans(10.0),
-                        alpha(TOAST_TEXT),
+                        alpha(TOAST_TEXT()),
                     );
                 });
         });

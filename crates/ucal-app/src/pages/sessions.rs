@@ -67,13 +67,13 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                                 .map(|agent| agent.name.clone())
                                 .unwrap_or_default(),
                             semi(10.0),
-                            TEXT,
+                            TEXT(),
                         );
                         ui.add_space(4.0);
-                        text(ui, session.title.clone(), mono(9.0), DIM);
+                        text(ui, session.title.clone(), mono(9.0), DIM());
                     });
                 });
-                cell(ui, cells[1], |ui| text(ui, project, sans(10.0), MUTED));
+                cell(ui, cells[1], |ui| text(ui, project, sans(10.0), MUTED()));
                 cell(ui, cells[2], |ui| {
                     status_badge(ui, session.status);
                 });
@@ -83,10 +83,10 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     } else {
                         session.branch.clone()
                     };
-                    text(ui, label, sans(10.0), BRANCH);
+                    text(ui, label, sans(10.0), BRANCH());
                 });
                 cell(ui, cells[4], |ui| {
-                    text(ui, session.elapsed.clone(), sans(10.0), MUTED)
+                    text(ui, session.elapsed.clone(), sans(10.0), MUTED())
                 });
                 cell(ui, cells[5], |ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
@@ -163,5 +163,5 @@ fn toolbar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             }
         });
     });
-    crate::widgets::hline(ui, LINE);
+    crate::widgets::hline(ui, LINE());
 }

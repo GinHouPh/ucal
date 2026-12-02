@@ -113,7 +113,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 Row::toggle(
                     "theme",
                     "Use dark appearance",
-                    "Stored with the workspace. This build ships the dark palette only.",
+                    "Switches the whole interface between the dark and light palettes. Terminal tiles stay dark: the ANSI colours your agent emits are not restyled.",
                 ),
             ],
         ),
@@ -190,15 +190,15 @@ fn static_row(ui: &mut Ui, title: &str, description: &str, badge: Option<&str>, 
                 ui.vertical(|ui| {
                     ui.set_width((width - 32.0 - 150.0).max(80.0));
                     ui.spacing_mut().item_spacing = eframe::egui::Vec2::ZERO;
-                    text(ui, title, bold(11.0), TEXT);
+                    text(ui, title, bold(11.0), TEXT());
                     ui.add_space(4.0);
-                    wrapped(ui, description, sans(9.0), MUTED);
+                    wrapped(ui, description, sans(9.0), MUTED());
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(label) = badge {
-                        crate::widgets::badge(ui, label, AMBER, AMBER_BG);
+                        crate::widgets::badge(ui, label, AMBER(), AMBER_BG());
                     } else if !value.is_empty() {
-                        text(ui, value.to_string(), sans(10.0), DIM);
+                        text(ui, value.to_string(), sans(10.0), DIM());
                     }
                 });
             });
@@ -207,7 +207,7 @@ fn static_row(ui: &mut Ui, title: &str, description: &str, badge: Option<&str>, 
     ui.painter().hline(
         response.rect.x_range(),
         response.rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, SETTING_LINE),
+        Stroke::new(1.0_f32, SETTING_LINE()),
     );
 }
 
