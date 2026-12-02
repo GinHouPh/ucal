@@ -159,6 +159,7 @@ impl AppState {
             Action::AgentEdit(id) => {
                 if let Some(agent) = self.agent(&id).cloned() {
                     self.modal = Some(Modal::AgentEdit {
+                        new_id: agent.id.clone(),
                         id,
                         name: agent.name,
                         command: agent.command,
@@ -354,8 +355,25 @@ impl AppState {
                     readonly,
                 });
             }
-            Modal::AgentEdit { id, name, command } => {
-                self.dispatch(Command::UpdateAgent { id, name, command });
+            Modal::AgentEdit {
+                id,
+                new_id,
+                name,
+                command,
+            } => {
+                self.dispatch(Command::UpdateAgent {
+                    id: id.clone(),
+                    name,
+                    command,
+                });
+                // The id field sits in the same dialog; a change moves the
+                // agent and every profile that points at it.
+                if new_id.trim() != id {
+                    self.dispatch(Command::RenameAgent {
+                        id,
+                        new_id: new_id.trim().to_string(),
+                    });
+                }
             }
             Modal::ProjectEdit {
                 id,
@@ -500,6 +518,7 @@ mod tests {
         assert_eq!(app.project_name(&app.selected_project), "new-repo");
 
         app.modal = Some(Modal::AgentEdit {
+            new_id: String::new(),
             id: "opencode".into(),
             name: "OpenCode Local".into(),
             command: "opencode".into(),

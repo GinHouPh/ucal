@@ -1389,6 +1389,45 @@ impl Engine for LiveEngine {
                     Err(error) => vec![EngineEvent::Error(error.to_string())],
                 }
             }
+            Command::RenameAgent { id, new_id } => {
+                let new_id = new_id.trim();
+                if new_id.is_empty() {
+                    return vec![EngineEvent::Error("An agent id is required.".into())];
+                }
+                if new_id == id {
+                    return vec![EngineEvent::Toast("The agent id is unchanged.".into())];
+                }
+                if let Err(error) = self.registry.rename_into(&id, new_id, &self.registry_path) {
+                    return vec![EngineEvent::Error(error.to_string())];
+                }
+                // Profiles follow the id, so a rename cannot strand them.
+                let moved = match self.store.rename_agent_reference(&id, new_id) {
+                    Ok(count) => count,
+                    Err(error) => {
+                        // The registry already moved; say what did not.
+                        return vec![EngineEvent::Error(format!(
+                            "the agent moved, but profiles could not be updated: {error}"
+                        ))];
+                    }
+                };
+                self.reload_agents();
+                self.reload_profiles();
+                // Live tiles keep pointing at the same agent under its new id.
+                for session in &mut self.sessions {
+                    if session.view.agent == id {
+                        session.view.agent = new_id.to_string();
+                    }
+                }
+                self.activity(
+                    ActivityKind::Launch,
+                    new_id,
+                    "",
+                    format!("renamed the agent '{id}' to '{new_id}'"),
+                );
+                vec![EngineEvent::Toast(format!(
+                    "Agent renamed to {new_id}. {moved} profile(s) updated."
+                ))]
+            }
             Command::UpdateAgent { id, name, command } => {
                 let Some((_, existing)) = self
                     .registry
@@ -2446,6 +2485,113 @@ mod tests {
                 .contains("from-the-profile")),
             "profile arguments never reached the process: {}",
             screen(&engine, &id)
+        );
+    }
+
+    #[test]
+    fn renaming_an_agent_moves_its_profiles_and_its_live_labels() {
+        let dir = temp_dir("rename-agent");
+        let mut engine = engine_at(&dir);
+        engine.dispatch(Command::AddProfile {
+            name: "Review".into(),
+            description: String::new(),
+            worktree: false,
+            readonly: false,
+        });
+        // Point the profile at the shell agent, then launch a session from it.
+        let stored = engine.store.list_profiles().unwrap();
+        let mut definition = stored[0].definition.clone();
+        definition.agent_id = "shell".into();
+        engine
+            .store
+            .update_profile(stored[0].id, &definition)
+            .unwrap();
+        engine.reload_profiles();
+        let profile_id = engine.snapshot().profiles[0].id.clone();
+        let project = engine.snapshot().projects[0].id.clone();
+        let launched = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: profile_id,
+            label: "rename me".into(),
+        });
+        let EngineEvent::SessionCreated(session_id) = &launched[0] else {
+            panic!("expected a created session: {launched:?}");
+        };
+        let session_id = session_id.clone();
+
+        // The rename itself.
+        let events = engine.dispatch(Command::RenameAgent {
+            id: "shell".into(),
+            new_id: "shell-probe".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::Toast(_)]),
+            "{events:?}"
+        );
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::Toast(message)] if message.contains("1 profile")),
+            "{events:?}"
+        );
+
+        // The registry moved, on disk as well as in memory.
+        assert!(engine
+            .snapshot()
+            .agents
+            .iter()
+            .any(|agent| agent.id == "shell-probe"));
+        assert!(!engine
+            .snapshot()
+            .agents
+            .iter()
+            .any(|agent| agent.id == "shell"));
+        let text = std::fs::read_to_string(dir.join("agents.toml")).unwrap();
+        assert!(text.contains("[agents.shell-probe]"), "{text}");
+        assert!(!text.contains("[agents.shell]"), "{text}");
+
+        // The profile followed, so nothing is stranded.
+        let profiles = engine.snapshot().profiles.clone();
+        assert!(!profiles[0].agent_missing);
+        assert_eq!(profiles[0].shell, "shell-probe");
+
+        // The running session keeps pointing at the same agent.
+        let snapshot = engine.snapshot();
+        let session = snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap();
+        assert_eq!(session.agent, "shell-probe");
+
+        // A taken id and an unknown agent are refused before anything moves.
+        let taken = engine.dispatch(Command::RenameAgent {
+            id: "shell-probe".into(),
+            new_id: "shell-probe".into(),
+        });
+        assert!(
+            matches!(taken.as_slice(), [EngineEvent::Toast(_)]),
+            "{taken:?}"
+        );
+        let unknown = engine.dispatch(Command::RenameAgent {
+            id: "missing".into(),
+            new_id: "elsewhere".into(),
+        });
+        assert!(
+            matches!(unknown.as_slice(), [EngineEvent::Error(_)]),
+            "{unknown:?}"
+        );
+
+        // The renamed agent still launches: the id is the only thing that moved.
+        let project = engine.snapshot().projects[0].id.clone();
+        let relaunched = engine.dispatch(Command::Launch {
+            agent: "shell-probe".into(),
+            project,
+            profile: String::new(),
+            label: "after rename".into(),
+        });
+        assert!(
+            matches!(relaunched.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "{relaunched:?}"
         );
     }
 

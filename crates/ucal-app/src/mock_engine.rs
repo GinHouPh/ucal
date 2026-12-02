@@ -424,6 +424,38 @@ impl Engine for MockEngine {
                 }
                 vec![EngineEvent::Toast("Agent configuration updated.".into())]
             }
+            Command::RenameAgent { id, new_id } => {
+                let new_id = new_id.trim().to_ascii_lowercase();
+                if new_id.is_empty() {
+                    return vec![EngineEvent::Error("An agent id is required.".into())];
+                }
+                if new_id == id {
+                    return vec![EngineEvent::Toast("The agent id is unchanged.".into())];
+                }
+                if !self.agents.iter().any(|agent| agent.id == id) {
+                    return vec![EngineEvent::Error("Agent no longer exists.".into())];
+                }
+                if self.agents.iter().any(|agent| agent.id == new_id) {
+                    return vec![EngineEvent::Error(format!(
+                        "An agent with the id '{new_id}' already exists."
+                    ))];
+                }
+                for agent in &mut self.agents {
+                    if agent.id == id {
+                        agent.id = new_id.clone();
+                    }
+                }
+                // Sessions and the quick-launch selection keep pointing at the
+                // same agent under its new id.
+                for session in &mut self.sessions {
+                    if session.agent == id {
+                        session.agent = new_id.clone();
+                    }
+                }
+                vec![EngineEvent::Toast(format!(
+                    "Agent renamed to {new_id} in prototype state."
+                ))]
+            }
             Command::SetAgentEnabled { id, enabled } => {
                 let Some(agent) = self.agents.iter_mut().find(|entry| entry.id == id) else {
                     return Vec::new();
@@ -1157,6 +1189,101 @@ mod tests {
         let settings = engine.snapshot().settings;
         assert!(settings.notifications);
         assert!(!settings.desktop_notifications);
+    }
+
+    #[test]
+    fn prototype_agents_can_be_renamed_and_sessions_follow() {
+        let mut engine = MockEngine::new();
+        let original = engine.snapshot().agents[0].id.clone();
+        // Put a session on the agent so the rename has something to carry.
+        let project = engine.snapshot().projects[0].id.clone();
+        engine.dispatch(Command::Launch {
+            agent: original.clone(),
+            project,
+            profile: String::new(),
+            label: "before rename".into(),
+        });
+        // The prototype seeds demo sessions on other agents; only ours must follow.
+        assert!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.title == "before rename")
+                .is_some_and(|session| session.agent == original),
+            "the launched session is not on {original}"
+        );
+
+        let taken = engine.dispatch(Command::RenameAgent {
+            id: original.clone(),
+            new_id: engine
+                .snapshot()
+                .agents
+                .get(1)
+                .map(|a| a.id.clone())
+                .unwrap(),
+        });
+        assert!(
+            matches!(taken.as_slice(), [EngineEvent::Error(_)]),
+            "{taken:?}"
+        );
+
+        let events = engine.dispatch(Command::RenameAgent {
+            id: original.clone(),
+            new_id: "renamed-probe".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::Toast(_)]),
+            "{events:?}"
+        );
+        assert!(engine
+            .snapshot()
+            .agents
+            .iter()
+            .any(|agent| agent.id == "renamed-probe"));
+        assert!(!engine
+            .snapshot()
+            .agents
+            .iter()
+            .any(|agent| agent.id == original));
+        assert!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.title == "before rename")
+                .is_some_and(|session| session.agent == "renamed-probe"),
+            "the session did not follow the rename"
+        );
+
+        // Unknown agent, empty id, unchanged id.
+        assert!(matches!(
+            engine
+                .dispatch(Command::RenameAgent {
+                    id: "missing".into(),
+                    new_id: "x".into()
+                })
+                .as_slice(),
+            [EngineEvent::Error(_)]
+        ));
+        assert!(matches!(
+            engine
+                .dispatch(Command::RenameAgent {
+                    id: "renamed-probe".into(),
+                    new_id: "  ".into()
+                })
+                .as_slice(),
+            [EngineEvent::Error(_)]
+        ));
+        assert!(matches!(
+            engine
+                .dispatch(Command::RenameAgent {
+                    id: "renamed-probe".into(),
+                    new_id: "renamed-probe".into()
+                })
+                .as_slice(),
+            [EngineEvent::Toast(_)]
+        ));
     }
 
     #[test]

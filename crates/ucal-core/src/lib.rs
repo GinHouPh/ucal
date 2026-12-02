@@ -249,6 +249,50 @@ impl AgentRegistry {
         Ok(())
     }
 
+    /// Moves one agent to a new id and rewrites `agents.toml` atomically.
+    ///
+    /// The definition is unchanged; only the key moves. Callers own migrating
+    /// whatever referenced the old id (profiles do).
+    pub fn rename(&mut self, old: &str, new: &str) -> Result<()> {
+        let path = Self::config_path()?;
+        self.rename_into(old, new, &path)
+    }
+
+    /// `rename` against an explicit configuration file.
+    pub fn rename_into(&mut self, old: &str, new: &str, path: &Path) -> Result<()> {
+        let new = new.trim();
+        let Some((_, definition)) = self
+            .agents
+            .iter()
+            .find(|(agent_id, _)| agent_id == old)
+            .cloned()
+        else {
+            anyhow::bail!("unknown agent '{}'", old);
+        };
+        if new.is_empty() {
+            anyhow::bail!("agent id cannot be empty");
+        }
+        if new != old {
+            if self.agents.iter().any(|(agent_id, _)| agent_id == new) {
+                anyhow::bail!("an agent with the id '{new}' already exists");
+            }
+            Self::validate_entry(new, &definition)?;
+        }
+        let mut agents: HashMap<String, AgentDefinition> = self.agents.iter().cloned().collect();
+        agents.remove(old);
+        agents.insert(new.to_string(), definition);
+        let candidate = Self {
+            agents: {
+                let mut entries: Vec<_> = agents.into_iter().collect();
+                entries.sort_by(|left, right| left.0.cmp(&right.0));
+                entries
+            },
+        };
+        candidate.save_to(path)?;
+        *self = candidate;
+        Ok(())
+    }
+
     /// Writes the registry to its configuration file.
     pub fn save(&self) -> Result<()> {
         self.save_to(&Self::config_path()?)
@@ -1462,6 +1506,19 @@ impl SqliteStore {
         }
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Points every profile that referenced `old` at `new`. Returns how many
+    /// profiles moved, so the caller can say so.
+    pub fn rename_agent_reference(&mut self, old: &str, new: &str) -> Result<usize> {
+        let moved = self
+            .connection
+            .execute(
+                "UPDATE profiles SET agent_id = ?1 WHERE agent_id = ?2",
+                rusqlite::params![new, old],
+            )
+            .context("failed to update profile agent references")?;
+        Ok(moved)
     }
 
     pub fn delete_profile(&mut self, id: i64) -> Result<()> {
@@ -2729,6 +2786,78 @@ mod tests {
             parser.screen().mouse_protocol_encoding(),
             vt100::MouseProtocolEncoding::Default
         );
+    }
+
+    #[test]
+    fn profiles_follow_a_renamed_agent_in_the_store() {
+        let dir = {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            std::env::temp_dir().join(format!("ucal-profile-rename-{nanos}"))
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = SqliteStore::open(dir.join("test.sqlite3")).unwrap();
+        let definition = ProfileDefinition {
+            name: "Review".into(),
+            description: String::new(),
+            worktree: false,
+            readonly: false,
+            agent_id: "review".into(),
+            extra_args: Vec::new(),
+            project_path: None,
+            environment_variables: Vec::new(),
+        };
+        store.create_profile(&definition).unwrap();
+        let moved = store.rename_agent_reference("review", "review-v2").unwrap();
+        assert_eq!(moved, 1);
+        assert!(store
+            .list_profiles()
+            .unwrap()
+            .iter()
+            .all(|profile| profile.definition.agent_id == "review-v2"));
+        // Nothing referenced the old id any more, so a second pass moves none.
+        assert_eq!(
+            store.rename_agent_reference("review", "review-v2").unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn renaming_an_agent_moves_the_entry_and_the_file() {
+        let dir = {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            std::env::temp_dir().join(format!("ucal-agent-rename-{nanos}"))
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agents.toml");
+        let mut registry = AgentRegistry::parse(
+            "[agents.review]\nname = \"Review\"\nexecutable = \"sh\"\nargs = []\n",
+        )
+        .unwrap();
+        registry.rename_into("review", "review-v2", &path).unwrap();
+        assert!(registry.agents.iter().any(|(id, _)| id == "review-v2"));
+        assert!(!registry.agents.iter().any(|(id, _)| id == "review"));
+        // The file on disk is the moved registry, not the in-memory one.
+        let reloaded = AgentRegistry::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(reloaded.agents.iter().any(|(id, _)| id == "review-v2"));
+
+        // A name that is taken, unknown, or invalid is refused before writing.
+        assert!(registry
+            .rename_into("review-v2", "review-v2", &path)
+            .is_ok());
+        assert!(registry.rename_into("missing", "elsewhere", &path).is_err());
+        assert!(registry
+            .rename_into("review-v2", "with space", &path)
+            .is_err());
+        assert!(registry
+            .rename_into("review-v2", "review-v2", &path)
+            .is_ok());
+        assert!(!registry.agents.iter().any(|(id, _)| id == "missing"));
     }
 
     #[test]

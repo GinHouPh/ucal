@@ -631,6 +631,12 @@ pub enum Command {
         id: String,
         enabled: bool,
     },
+    /// Moves an agent to a new id. Profiles that referenced the old id follow,
+    /// so a rename cannot strand them.
+    RenameAgent {
+        id: String,
+        new_id: String,
+    },
     CheckAgent {
         id: String,
     },

@@ -478,8 +478,8 @@ mock data and the prototype's copy so the design can still be reviewed in isolat
 | Desktop notifications | Implemented for live sessions: an OS toast on every *needs input* / *exited* edge when the setting is on, separate from the in-app notice. A missing notification service is inert. Prototype sessions show the row as a statement, because they have no processes to watch |
 | Telemetry | **Not implemented by design** — no collector, no terminal-content capture; the setting is a statement, not a switch |
 | Themes | Both palettes: the prototype's dark one and a light counterpart, switched live from Settings and stored in SQLite. Every colour is read from a palette table, and a test holds body text to a 4.5:1 contrast floor on every surface in both. Terminal tiles stay dark in both themes, because the ANSI colours the CLI emits are not restyled |
-| Agent rename migration | Not needed yet: ids cannot be renamed (add refuses duplicates, edit keeps the id). Profiles referencing an unknown id are flagged and cannot launch |
+| Agent rename | Implemented: the agent editor exposes the id; renaming rewrites the registry entry atomically and moves every profile that referenced the old id in the same action, reporting how many moved. A running session keeps its process and follows the new id; the quick-launch selection follows too. A taken, empty or invalid id is refused before anything is written |
 
 Known deviations from this document, kept deliberately: worktree/read-only profile flags (stored;
-read-only is advisory only), scrollback of the visible screen only in the sense that history is
-bounded at 1000 lines, and terminal tiles that keep the dark palette in the light theme.
+read-only is advisory only), scrollback bounded at 1000 lines, and terminal tiles that keep the
+dark palette in the light theme.

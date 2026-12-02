@@ -143,6 +143,8 @@ pub enum Modal {
     ConfirmClearActivity,
     AgentEdit {
         id: String,
+        /// The id is editable; changing it moves profiles with the agent.
+        new_id: String,
         name: String,
         command: String,
     },
@@ -579,6 +581,22 @@ impl AppState {
     /// Re-reads the engine projection (after a command or on startup).
     pub fn refresh(&mut self) {
         self.snapshot = self.engine.snapshot();
+        // A renamed (or removed) agent must not leave the quick-launch dropdown
+        // pointing at an id that no longer exists.
+        if !self.snapshot.agents.is_empty()
+            && !self
+                .snapshot
+                .agents
+                .iter()
+                .any(|agent| agent.id == self.quick_agent)
+        {
+            self.quick_agent = self
+                .snapshot
+                .launchable_agents()
+                .first()
+                .map(|agent| agent.id.clone())
+                .unwrap_or_default();
+        }
     }
 
     pub fn notify(&mut self, message: impl Into<String>) {
@@ -645,6 +663,21 @@ args = []
             .map(|row| grid.row_text(row))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn quick_launch_follows_a_renamed_agent() {
+        // The mock engine keeps everything in memory, so the test never touches
+        // the real agents.toml that a rename would rewrite.
+        let mut app = AppState::new(Box::new(crate::mock_engine::MockEngine::new()), "mock");
+        let original = app.snapshot.agents[0].id.clone();
+        app.quick_agent = original.clone();
+        let new_id = format!("{original}-moved");
+        app.dispatch(Command::RenameAgent {
+            id: original,
+            new_id: new_id.clone(),
+        });
+        assert_eq!(app.quick_agent, new_id, "the selection follows the rename");
     }
 
     #[test]

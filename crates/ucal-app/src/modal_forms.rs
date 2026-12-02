@@ -245,7 +245,24 @@ pub fn body(
                 "This deletes every stored activity event. Session rows, worktrees and terminal state are untouched.",
             );
         }
-        Modal::AgentEdit { name, command, .. } => {
+        Modal::AgentEdit {
+            id,
+            new_id,
+            name,
+            command,
+            ..
+        } => {
+            field(ui, "Agent id", |ui| {
+                full_input(ui, "m-edit-agent-id", new_id, "claude-code");
+            });
+            wrapped(
+                ui,
+                format!(
+                    "Renaming '{id}' moves the agent's registry entry; profiles that point at it follow. Sessions already running keep their process."
+                ),
+                sans(9.5),
+                DIM(),
+            );
             field(ui, "Display name", |ui| {
                 full_input(ui, "m-edit-agent-name", name, "")
             });

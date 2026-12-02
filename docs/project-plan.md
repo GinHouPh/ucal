@@ -452,9 +452,9 @@ screenshots is covered by the tests above.
   history deletion moved to its own "Clear history" action behind `Modal::ConfirmClearActivity`.
 - Profiles warn about broken references: `Profile.agent_missing` is set when the stored
   `agent_id` is not in the registry, the card shows an amber "Agent missing" badge, and a launch
-  through such a profile is refused with the agent id named. (Agent ids cannot be renamed today —
-  `AddAgent` refuses duplicates and `UpdateAgent` keeps the id — so the guard is about registry
-  files edited by hand.)
+  through such a profile is refused with the agent id named. (The guard still matters for registry
+  files edited by hand; inside UCAL a rename now moves the profiles with the agent, so it cannot
+  create this state.)
 - Worktrees are visible and cheap to clean: sessions running in a managed checkout show `⌂` in
   the branch column, and the session toolbar offers "Clean up worktrees (N)" when stopped
   sessions hold any, behind `Modal::ConfirmCleanupAll`; `Command::CleanupWorktrees` reports how
@@ -518,7 +518,8 @@ and exits cleanly.
 ## 22. What is deliberately not done
 
 - Light theme (palette unbuilt), worktree/read-only
-  profile flags beyond storage (read-only is advisory) and agent-id renaming (ids are immutable).
+  profile flags beyond storage (read-only is advisory). Agent ids can now be renamed from the
+  editor: the registry entry moves atomically and profiles follow, so a rename cannot strand them.
   The light theme is no longer deferred either: `theme.rs` holds a `Palette` with a dark and a
   light table, the toggle switches it on the next frame, and a contrast test holds body text to
   4.5:1 on every surface in both. That work also fixed a seam: the window background is now

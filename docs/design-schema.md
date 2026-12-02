@@ -370,5 +370,5 @@ This schema is the prototype's contract, and the Rust app implements it: the eig
 component inventory, the tokens and the interaction rules above are what `crates/ucal-app`
 renders. Where the prototype described a behaviour the build does not have, the deviation is
 recorded rather than hidden — see `docs/project-plan.md` sections 19–22 and the "Implementation
-status" table in the PRD. In short: agent-id renaming is not implemented; everything else in
-this document runs against real PTY sessions with a local SQLite store.
+status" table in the PRD. Everything in this document runs against real PTY sessions with a
+local SQLite store.
