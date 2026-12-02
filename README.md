@@ -1,0 +1,104 @@
+# UCAL — Universal CLI Agent Launcher
+
+UCAL is a desktop launcher and session manager for CLI coding agents (Claude
+Code, Codex, Gemini CLI, Aider, OpenCode). It is not another agent: it starts
+the CLIs you already have in their own PTY-backed sessions, keeps them organised
+per project, and tells you when one needs your input or has exited.
+
+The UI is a faithful port of the interactive prototype in
+`ucal_full_interactive_prototype_v3.html`; the design contract lives in
+[docs/design-schema.md](docs/design-schema.md), and
+[docs/project-plan.md](docs/project-plan.md) records how the implementation went.
+
+| Dark | Light |
+| --- | --- |
+| ![Overview in the dark palette](docs/screens/overview.png) | ![All sessions in the light palette](docs/screens/sessions-light.png) |
+
+The live canvas runs one real PTY per tile:
+
+![Live session canvas](docs/screens/live.png)
+
+## Two engines, one interface
+
+The UI never talks to the platform directly. It reads an immutable `Snapshot`
+and sends `Command`s through the `Engine` seam, so the same interface runs on:
+
+- **the prototype engine** (default) — the prototype's mock data and copy, for
+  reviewing the design in isolation; and
+- **the live engine** (`UCAL_ENGINE=live`) — real PTY sessions backed by SQLite,
+  the OS keychain and `agents.toml`.
+
+Every behaviour the live engine cannot honour is refused by name or shown as a
+statement, never offered as a switch that does nothing. Telemetry does not
+exist: there is no collector and terminal content is never captured.
+
+## What works today
+
+- **Sessions**: launch, quick launch, stop/restart (with confirmations),
+  broadcast to selected sessions, per-session status (`running`, `idle`,
+  `needs input`, `exited`, `interrupted`), and restore after a restart — killed
+  sessions reopen as *interrupted* and relaunch from their stored metadata.
+- **Terminal surface**: cell-accurate grid with colours and cursor, 1000 lines
+  of scrollback (wheel scrolls a tile when the CLI has not taken the mouse; a
+  keystroke returns to live), keyboard/paste/copy and mouse-report translation.
+- **Agents**: registry in `agents.toml` with atomic validated writes, version
+  checks, enable/disable, and renaming that moves referencing profiles with it.
+- **Profiles**: reusable launch presets with extra argv, a project override,
+  git-worktree isolation, and environment variables whose values live only in
+  the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service).
+  A declaration without a value refuses the launch by name.
+- **Projects**: SQLite-backed workspaces with pinning and validation.
+- **Activity**: persisted event feed with type/project/search filters and JSON
+  export.
+- **Desktop notifications**: an OS toast on *needs input* / *exited* transitions,
+  independent of the in-app notice.
+- **Themes**: the prototype's dark palette plus a light counterpart, switched
+  live; terminal tiles keep a dark canvas in both.
+
+## Building and running
+
+```console
+cargo build -p ucal-app
+# prototype data:
+./target/debug/ucal-app.exe
+# real sessions:
+UCAL_ENGINE=live ./target/debug/ucal-app.exe
+```
+
+On first live run UCAL writes `agents.toml` and a SQLite store under the
+platform data directory (`%LOCALAPPDATA%\ucal` on Windows). Linux needs the
+usual X11/Wayland/GL development packages; the CI workflow installs them.
+
+## Development
+
+```console
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo deny check
+```
+
+CI runs all of the above on Windows, Ubuntu and macOS. The suite covers the
+seam, both engines, the terminal parser and input translation, the store
+migrations, the keychain (through an injected fake), and theme contrast floors;
+the live-engine tests drive real processes.
+
+Workspace layout:
+
+- `crates/ucal-core` — PTY sessions, terminal parsing, SQLite store, agent
+  registry, worktrees.
+- `crates/ucal-app` — the egui UI, the `Engine` seam, both engines, and the
+  platform integrations (keychain, notifications).
+
+## Status
+
+See the implementation-status table in the
+[PRD](UCAL%20PRD%20Universal%20CLI%20Agent%20Launcher.md) for the honest list:
+what the live engine does, what stays prototype-only, and what is deliberately
+not built. The short version: everything above is wired to real sessions; the
+`worktree`/`readonly` profile flags are stored but advisory only, scrollback is
+bounded at 1000 lines, and terminal tiles keep the dark palette in the light
+theme.
+
+Secrets never touch SQLite, `agents.toml`, logs or notifications. Agents run
+with your own permissions; UCAL never escalates them.

@@ -1,0 +1,47 @@
+# Changelog
+
+## Unreleased
+
+The port from the browser prototype to the native egui app, driven through the
+milestones in `docs/project-plan.md`. One seam, two engines: the UI reads a
+`Snapshot` and sends `Command`s, so the prototype's mock data and the live PTY
+engine render through the same views.
+
+### Added
+
+- Live engine over real PTY sessions (`UCAL_ENGINE=live`): launch, quick launch,
+  stop/restart with confirmations, broadcast, session restore with interrupted
+  rows, and per-tile resize.
+- Cell-accurate terminal surface with colours and cursor, keyboard, bracketed
+  paste, copy and mouse-report translation, and 1000 lines of scrollback
+  (wheel scrolls a tile unless the CLI owns the mouse; a keystroke returns to
+  live). Backed by `vt100` 0.18, which fixed a scroll-offset overflow in 0.15.
+- Persistence in SQLite: projects, profiles, sessions, activity feed with
+  filters and JSON export, and workspace view state.
+- Agent registry writes to `agents.toml` with validated atomic round-trips,
+  version checks, enable/disable, and renaming that moves referencing profiles.
+- Profiles with extra argv, project override, git-worktree isolation, and
+  environment variables whose values live only in the OS keychain; a missing
+  value refuses the launch by name.
+- Desktop notifications on *needs input* / *exited* transitions, separate from
+  the in-app notice, inert when the OS has no notification service.
+- Light palette alongside the prototype's dark one, switched live from Settings;
+  terminal tiles keep a dark canvas in both themes.
+
+### Fixed
+
+- A clean process exit was reported as an engine error on Unix, because the PTY
+  reader's EOF was treated as a failure instead of an exit.
+- Settings keys were matched in snake_case while the UI sends camelCase, so
+  `confirmClose` and `worktreeWarn` fell into "unknown setting", and `theme` had
+  no handler at all.
+- "Clear filters" on the Activity page deleted history instead of clearing.
+- An unpainted gap between the rail and the content showed the platform clear
+  colour as a black bar (visible on the light palette).
+- Generated ids restarted at 1 and could collide with seeded prototype ids.
+
+### Deliberately not done
+
+- `worktree`/`readonly` profile flags are stored but advisory only.
+- Scrollback is bounded at 1000 lines.
+- Terminal tiles keep the dark palette in the light theme.
