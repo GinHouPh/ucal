@@ -820,6 +820,13 @@ impl SqliteStore {
                 "ALTER TABLE app_state ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark';",
             )?;
         }
+        let session_columns = connection
+            .prepare("PRAGMA table_info(sessions)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !session_columns.iter().any(|name| name == "transcript") {
+            connection.execute_batch("ALTER TABLE sessions ADD COLUMN transcript TEXT;")?;
+        }
         if !app_state_columns
             .iter()
             .any(|name| name == "sidebar_collapsed")
@@ -1279,6 +1286,30 @@ impl SqliteStore {
             rusqlite::params![collapsed as i64],
         )?;
         Ok(())
+    }
+
+    /// Stores the terminal history a session left behind when it exited.
+    pub fn set_session_transcript(&mut self, row_id: i64, text: &str) -> Result<()> {
+        self.connection.execute(
+            "UPDATE sessions SET transcript = ?1 WHERE id = ?2",
+            rusqlite::params![text, row_id],
+        )?;
+        Ok(())
+    }
+
+    /// Row ids whose stored transcript contains the query, case-insensitively
+    /// (ASCII, matching SQLite LIKE's default behaviour).
+    pub fn sessions_with_transcript_match(&self, query: &str) -> Result<Vec<i64>> {
+        let ids = self
+            .connection
+            .prepare(
+                "SELECT id FROM sessions
+                 WHERE transcript IS NOT NULL
+                   AND instr(lower(transcript), lower(?1)) > 0",
+            )?
+            .query_map(rusqlite::params![query], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
     }
 
     pub fn set_live_layout(&mut self, layout: LiveLayout) -> Result<()> {
@@ -3557,6 +3588,56 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         assert_eq!(store.selected_session_id().unwrap(), Some(session_id));
         assert_eq!(store.selected_project_id().unwrap(), Some(project_id));
         assert_eq!(store.live_layout().unwrap(), LiveLayout::Grid6);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn session_transcripts_are_stored_and_searchable() {
+        let path =
+            std::env::temp_dir().join(format!("ucal-transcript-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "agent".into(),
+            args: Vec::new(),
+            worktree: None,
+        };
+        let mut store = SqliteStore::open(&path).unwrap();
+        let first = store
+            .insert_session(&metadata, PersistedSessionStatus::Exited, 24, 80)
+            .unwrap();
+        let second = store
+            .insert_session(&metadata, PersistedSessionStatus::Exited, 24, 80)
+            .unwrap();
+        assert!(store
+            .sessions_with_transcript_match("cargo")
+            .unwrap()
+            .is_empty());
+        store
+            .set_session_transcript(
+                first,
+                "cargo test --workspace passed
+all green",
+            )
+            .unwrap();
+        assert_eq!(
+            store.sessions_with_transcript_match("cargo").unwrap(),
+            vec![first]
+        );
+        assert_eq!(
+            store.sessions_with_transcript_match("green").unwrap(),
+            vec![first]
+        );
+        assert!(store
+            .sessions_with_transcript_match("nothing-matches-this")
+            .unwrap()
+            .is_empty());
+        // The other session has no transcript, so it never matches.
+        assert!(!store
+            .sessions_with_transcript_match("cargo")
+            .unwrap()
+            .contains(&second));
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

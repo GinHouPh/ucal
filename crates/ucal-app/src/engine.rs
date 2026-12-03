@@ -96,6 +96,9 @@ impl SessionStatus {
 #[derive(Clone, Debug)]
 pub struct Session {
     pub id: String,
+    /// Whether the session's stored terminal history matches the current
+    /// sessions-page search (set by the engine, not by the UI).
+    pub transcript_hit: bool,
     pub agent: String,
     pub project: String,
     pub title: String,
@@ -534,14 +537,16 @@ impl Snapshot {
             .filter(|session| status_filter == "all" || session.status.key() == status_filter)
             .filter(|session| project_filter == "all" || session.project == project_filter)
             .filter(|session| {
-                let haystack = format!(
-                    "{} {} {}",
-                    session.title,
-                    self.agent_name(&session.agent),
-                    self.project_name(&session.project)
-                )
-                .to_lowercase();
-                haystack.contains(&query)
+                query.is_empty()
+                    || session.transcript_hit
+                    || format!(
+                        "{} {} {}",
+                        session.title,
+                        self.agent_name(&session.agent),
+                        self.project_name(&session.project)
+                    )
+                    .to_lowercase()
+                    .contains(&query)
             })
             .collect()
     }
@@ -715,6 +720,9 @@ pub enum EngineEvent {
 
 pub trait Engine {
     fn snapshot(&self) -> Snapshot;
+    /// Hands the engine the sessions-page search so stored transcripts can
+    /// participate in the match. The default ignores it.
+    fn set_session_search(&mut self, _query: &str) {}
     fn dispatch(&mut self, command: Command) -> Vec<EngineEvent>;
 
     /// Advances the engine by one frame and returns anything the user should be
@@ -802,6 +810,7 @@ mod tests {
     fn snapshot_counts_and_filters_are_pure() {
         let snapshot = Snapshot {
             sessions: vec![Session {
+                transcript_hit: false,
                 id: "s1".into(),
                 agent: "a".into(),
                 project: "p".into(),

@@ -61,6 +61,10 @@ pub struct LiveEngine {
     terminals: HashMap<String, TerminalGrid>,
     /// Rows restored from the store that have no live PTY, with their row id.
     history: Vec<(i64, StoredSession, Session)>,
+    /// The sessions-page search and the row ids whose stored transcript
+    /// matches it, recomputed when the query changes or a transcript lands.
+    session_search: String,
+    transcript_hits: std::collections::HashSet<i64>,
     restore: Restore,
     /// Versions reported by `version_check`, keyed by agent id.
     versions: HashMap<String, String>,
@@ -138,6 +142,8 @@ impl LiveEngine {
             activities: Vec::new(),
             terminals: HashMap::new(),
             history: Vec::new(),
+            session_search: String::new(),
+            transcript_hits: std::collections::HashSet::new(),
             restore: Restore::default(),
             versions: HashMap::new(),
             pending_checks: Vec::new(),
@@ -174,6 +180,7 @@ impl LiveEngine {
                     PersistedSessionStatus::Error => SessionStatus::Error,
                 };
                 let view = Session {
+                    transcript_hit: false,
                     id: format!("h{}", row.id),
                     agent: row
                         .metadata
@@ -300,6 +307,19 @@ impl LiveEngine {
             .collect();
         agents.sort_by(|left, right| left.name.cmp(&right.name));
         self.agents = agents;
+    }
+
+    /// Recomputes which stored sessions match the transcript search.
+    fn refresh_transcript_hits(&mut self) {
+        self.transcript_hits = if self.session_search.is_empty() {
+            std::collections::HashSet::new()
+        } else {
+            self.store
+                .sessions_with_transcript_match(&self.session_search)
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        };
     }
 
     /// The registry definition for an agent id, if one exists.
@@ -501,6 +521,7 @@ impl LiveEngine {
             0,
             LiveSession {
                 view: Session {
+                    transcript_hit: false,
                     id: id.clone(),
                     agent: file_name(&row.metadata.command),
                     project,
@@ -686,6 +707,7 @@ impl LiveEngine {
             .iter()
             .map(|agent| (agent.id.clone(), agent.name.clone()))
             .collect();
+        let mut exited: Vec<(u64, Option<i64>)> = Vec::new();
         for session in &mut self.sessions {
             let Some(status) = self.manager.status(session.core_id) else {
                 continue;
@@ -720,6 +742,7 @@ impl LiveEngine {
                 }
             }
             if mapped == SessionStatus::Exited && session.view.status != SessionStatus::Exited {
+                exited.push((session.core_id, session.stored_id));
                 if let Some(stored) = session.stored_id {
                     self.store
                         .update_status(stored, PersistedSessionStatus::Exited)
@@ -728,6 +751,15 @@ impl LiveEngine {
             }
             session.view.status = mapped;
             session.view.elapsed = elapsed_text(session.launched_at);
+        }
+        // File transcripts after the loop: file_transcript needs &mut self.
+        for (core_id, stored) in exited {
+            if let Some(text) = self.manager.transcript(core_id) {
+                if let Some(row) = stored {
+                    self.store.set_session_transcript(row, &text).ok();
+                    self.refresh_transcript_hits();
+                }
+            }
         }
         self.pending_notices.extend(notices);
     }
@@ -884,6 +916,7 @@ impl LiveEngine {
             0,
             LiveSession {
                 view: Session {
+                    transcript_hit: false,
                     id: id.clone(),
                     agent: agent.to_string(),
                     project: project.to_string(),
@@ -947,8 +980,18 @@ impl Engine for LiveEngine {
             sessions: self
                 .sessions
                 .iter()
-                .map(|session| session.view.clone())
-                .chain(self.history.iter().map(|(_, _, view)| view.clone()))
+                .map(|session| {
+                    let mut view = session.view.clone();
+                    view.transcript_hit = session
+                        .stored_id
+                        .is_some_and(|row| self.transcript_hits.contains(&row));
+                    view
+                })
+                .chain(self.history.iter().map(|(_, stored, view)| {
+                    let mut view = view.clone();
+                    view.transcript_hit = self.transcript_hits.contains(&stored.id);
+                    view
+                }))
                 .collect(),
             activities: self.activities.clone(),
             profiles: self.profiles.clone(),
@@ -957,6 +1000,15 @@ impl Engine for LiveEngine {
             restore: self.restore.clone(),
             error: self.error.clone(),
         }
+    }
+
+    fn set_session_search(&mut self, query: &str) {
+        let query = query.trim().to_string();
+        if query == self.session_search {
+            return;
+        }
+        self.session_search = query;
+        self.refresh_transcript_hits();
     }
 
     fn set_activity_filter(&mut self, filter: &ActivityFilter) {
@@ -1114,6 +1166,14 @@ impl Engine for LiveEngine {
                 };
                 if let Err(error) = self.manager.stop(core_id) {
                     return vec![EngineEvent::Error(error.to_string())];
+                }
+                // File the transcript before the view loses the process.
+                let stored_for_exit = self.session_row_id(&id);
+                if let (Some(core_id), Some(row)) = (self.core_id(&id), stored_for_exit) {
+                    if let Some(text) = self.manager.transcript(core_id) {
+                        self.store.set_session_transcript(row, &text).ok();
+                        self.refresh_transcript_hits();
+                    }
                 }
                 if let Some(session) = self.session_view_mut(&id) {
                     session.view.status = SessionStatus::Exited;
@@ -2747,6 +2807,101 @@ mod tests {
             matches!(relaunched.as_slice(), [EngineEvent::SessionCreated(_), ..]),
             "{relaunched:?}"
         );
+    }
+
+    #[test]
+    fn a_transcript_export_writes_the_whole_history_to_a_file() {
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None));
+        let project = engine.snapshot().projects[0].id.clone();
+        let launched = engine.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project,
+            profile: String::new(),
+            label: "history".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &launched[0] else {
+            panic!("expected a created session: {launched:?}");
+        };
+        let id = id.clone();
+        let command = if cfg!(windows) {
+            "for /l %i in (1,1,60) do @echo line-%i\r"
+        } else {
+            "for i in $(seq 1 60); do echo line-$i; done\r"
+        };
+        engine.dispatch(Command::WriteInput {
+            session: id.clone(),
+            bytes: command.as_bytes().to_vec(),
+        });
+        assert!(pump_until(&mut engine, |engine| screen(engine, &id)
+            .contains("line-60")));
+
+        let events = engine.dispatch(Command::ExportTranscript { id: id.clone() });
+        let EngineEvent::TranscriptSaved(path) = &events[0] else {
+            panic!("expected a saved transcript: {events:?}");
+        };
+        let text = std::fs::read_to_string(path).expect("the transcript file exists");
+        assert!(text.contains("line-1"), "oldest line present: {text}");
+        assert!(text.contains("line-60"), "newest line present: {text}");
+        assert!(
+            text.lines().count() >= 60,
+            "more than one screen of history: {} lines",
+            text.lines().count()
+        );
+        // The transcript leaves the live view alone.
+        assert_eq!(engine.snapshot().terminal(&id).unwrap().scroll, 0);
+    }
+
+    #[test]
+    fn an_exited_session_files_its_transcript_for_search() {
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None));
+        let project = engine.snapshot().projects[0].id.clone();
+        let launched = engine.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project,
+            profile: String::new(),
+            label: "marker".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &launched[0] else {
+            panic!("expected a created session: {launched:?}");
+        };
+        let id = id.clone();
+        engine.dispatch(Command::WriteInput {
+            session: id.clone(),
+            bytes: b"echo unique-transcript-marker-9137\r".to_vec(),
+        });
+        assert!(pump_until(&mut engine, |engine| screen(engine, &id)
+            .contains("unique-transcript-marker-9137")));
+
+        // Stopping the session exits it and files its history.
+        engine.dispatch(Command::StopSession { id: id.clone() });
+        assert_eq!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .map(|session| session.status)
+                .unwrap(),
+            SessionStatus::Exited
+        );
+
+        // The sessions-page search now finds it through the transcript.
+        engine.set_session_search("unique-transcript-marker-9137");
+        let snapshot = engine.snapshot();
+        let hits: Vec<&Session> = snapshot
+            .sessions
+            .iter()
+            .filter(|session| session.transcript_hit)
+            .collect();
+        assert_eq!(hits.len(), 1, "the stopped session matches: {hits:?}");
+        assert_eq!(hits[0].id, id);
+        // A different query does not match it.
+        engine.set_session_search("nothing-matches-this-query");
+        let snapshot = engine.snapshot();
+        assert!(snapshot
+            .sessions
+            .iter()
+            .all(|session| !session.transcript_hit));
     }
 
     #[test]

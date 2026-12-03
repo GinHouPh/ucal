@@ -33,6 +33,10 @@
   screen, soft-wrapped rows joined — to a timestamped text file under the
   workspace data directory, and names the path in a toast. The prototype
   engine refuses by name because it has no real terminal.
+- Searchable session history (F12): when a session exits, its terminal
+  history is filed with its stored row. The sessions-page search now also
+  matches that stored transcript, and matching rows carry a green
+  "transcript" marker so the reason a row surfaced is visible.
 
 ### Fixed
 

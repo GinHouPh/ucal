@@ -262,6 +262,7 @@ pub struct AppState {
     pub engine_label: &'static str,
     /// Last view state handed to the engine, so writes happen only on change.
     saved_view: ViewState,
+    saved_session_search: String,
     saved_activity_filter: crate::engine::ActivityFilter,
     engine: Box<dyn Engine>,
     pub snapshot: Snapshot,
@@ -326,6 +327,7 @@ impl AppState {
             broadcast_text: String::new(),
             broadcast_targets: Vec::new(),
             activity_search: String::new(),
+            saved_session_search: String::new(),
             activity_type: "all".into(),
             activity_project: "all".into(),
             modal: None,
@@ -584,6 +586,11 @@ impl AppState {
         if filter != self.saved_activity_filter {
             self.engine.set_activity_filter(&filter);
             self.saved_activity_filter = filter;
+            self.refresh();
+        }
+        if self.query != self.saved_session_search {
+            self.engine.set_session_search(&self.query);
+            self.saved_session_search = self.query.clone();
             self.refresh();
         }
         let view = ViewState {

@@ -70,7 +70,13 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                             TEXT(),
                         );
                         ui.add_space(4.0);
-                        text(ui, session.title.clone(), mono(9.0), DIM());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            text(ui, session.title.clone(), mono(9.0), DIM());
+                            if session.transcript_hit {
+                                text(ui, "transcript", mono(9.0), GREEN());
+                            }
+                        });
                     });
                 });
                 cell(ui, cells[1], |ui| text(ui, project, sans(10.0), MUTED()));
