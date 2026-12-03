@@ -40,8 +40,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             // Tall enough for the three behaviour lines plus an optional SECRETS
             // line: the action buttons were being clipped on profiles that carry
             // declared variables.
-            super::card_rows(ui, profiles.len(), 196.0, |ui, index, rect| {
-                profile_card(ui, &profiles[index], actions, rect);
+            // Tall enough for the behaviour lines (agent, project, shell,
+            // worktree, read-only) plus an optional SECRETS line: the action
+            // buttons were being clipped on profiles that carry variables.
+            super::card_rows(ui, profiles.len(), 224.0, |ui, index, rect| {
+                profile_card(app, ui, &profiles[index], actions, rect);
             });
         });
     });

@@ -18,6 +18,10 @@
   agents and profiles, a theme toggle and activity export. Arrow keys move
   the selection, Enter runs it, Esc closes; the old click-only quick-switch
   grid is gone.
+- Profile cards now show what will launch: the badge carries the agent name
+  (or "Unbound"/"Agent missing"), and the behaviour lines include AGENT and
+  PROJECT, resolving a pinned override to the workspace's name.
+
 - Profiles can now be bound to an agent and a workspace from the UI: the
   create and edit dialogs have an agent selector and a project-override
   selector (or decide-at-launch). The agent binding is validated against the

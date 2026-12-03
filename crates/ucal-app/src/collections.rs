@@ -1,6 +1,7 @@
 //! Cards for agents, projects and profiles, plus table and setting row helpers.
 
 use crate::actions::Action;
+use crate::app::AppState;
 use crate::engine::{Agent, Profile, Project};
 use crate::theme::*;
 use crate::widgets::{
@@ -145,24 +146,57 @@ pub fn project_card(
     });
 }
 
-pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, rect: Rect) {
+/// What the card calls the agent a profile launches.
+pub fn profile_agent_label(app: &AppState, profile: &Profile) -> String {
+    if profile.agent.trim().is_empty() {
+        return "Not set".to_string();
+    }
+    app.agent(&profile.agent)
+        .map(|agent| agent.name.clone())
+        .unwrap_or_else(|| profile.agent.clone())
+}
+
+/// What the card calls the workspace a profile is pinned to.
+pub fn profile_project_label(app: &AppState, profile: &Profile) -> String {
+    let Some(path) = profile.project_override.as_deref() else {
+        return "Decide at launch".to_string();
+    };
+    let norm = |value: &str| {
+        value
+            .trim_start_matches([std::path::MAIN_SEPARATOR, '?'])
+            .replace(std::path::MAIN_SEPARATOR, "/")
+            .to_lowercase()
+    };
+    app.projects()
+        .iter()
+        .find(|candidate| norm(&candidate.path) == norm(path))
+        .map(|candidate| candidate.name.clone())
+        .unwrap_or_else(|| {
+            path.trim_start_matches([std::path::MAIN_SEPARATOR, '?'])
+                .rsplit(['/', std::path::MAIN_SEPARATOR])
+                .next()
+                .unwrap_or(path)
+                .to_string()
+        })
+}
+
+pub fn profile_card(
+    app: &AppState,
+    ui: &mut Ui,
+    profile: &Profile,
+    actions: &mut Vec<Action>,
+    rect: Rect,
+) {
     card_shell(ui, rect, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            agent_chip(ui, "◈", AGENT_PROFILE(), 24.0);
+            agent_chip(ui, "\u{25c8}", AGENT_PROFILE(), 24.0);
             if profile.agent_missing {
                 crate::widgets::badge(ui, "Agent missing", AMBER(), AMBER_BG());
+            } else if profile.agent.trim().is_empty() {
+                crate::widgets::badge(ui, "Unbound", AMBER(), AMBER_BG());
             } else {
-                crate::widgets::badge(
-                    ui,
-                    if profile.id == "default" {
-                        "Default"
-                    } else {
-                        "Saved"
-                    },
-                    GREEN(),
-                    GREEN_BG(),
-                );
+                crate::widgets::badge(ui, &profile_agent_label(app, profile), GREEN(), GREEN_BG());
             }
         });
         ui.add_space(11.0);
@@ -172,6 +206,18 @@ pub fn profile_card(ui: &mut Ui, profile: &Profile, actions: &mut Vec<Action>, r
         ui.add_space(9.0);
         hline_local(ui, SESSION_LINE());
         ui.add_space(8.0);
+        text(
+            ui,
+            format!("AGENT   {}", profile_agent_label(app, profile)),
+            mono(9.0),
+            DIM(),
+        );
+        text(
+            ui,
+            format!("PROJECT   {}", profile_project_label(app, profile)),
+            mono(9.0),
+            DIM(),
+        );
         text(ui, format!("SHELL   {}", profile.shell), mono(9.0), DIM());
         text(
             ui,
@@ -383,4 +429,54 @@ pub fn choice_slot(
         },
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod profile_label_tests {
+    use super::*;
+    use crate::engine::Profile;
+
+    fn profile(agent: &str, project: Option<&str>) -> Profile {
+        Profile {
+            id: "pr1".into(),
+            name: "P".into(),
+            desc: String::new(),
+            agent: agent.into(),
+            project_override: project.map(|path| path.to_string()),
+            shell: "Default shell".into(),
+            worktree: false,
+            readonly: false,
+            agent_missing: false,
+            variables: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_agent_label_resolves_the_registry_name() {
+        let app = AppState::default();
+        assert_eq!(
+            profile_agent_label(&app, &profile("claude", None)),
+            "Claude Code"
+        );
+        assert_eq!(profile_agent_label(&app, &profile("ghost", None)), "ghost");
+        assert_eq!(profile_agent_label(&app, &profile("", None)), "Not set");
+    }
+
+    #[test]
+    fn the_project_label_prefers_the_workspace_name() {
+        let app = AppState::default();
+        assert_eq!(
+            profile_project_label(&app, &profile("claude", Some("~/work/ekklesia"))),
+            "ekklesia-saas"
+        );
+        // A path no workspace claims falls back to its tail.
+        assert_eq!(
+            profile_project_label(&app, &profile("claude", Some("D:/elsewhere/repo"))),
+            "repo"
+        );
+        assert_eq!(
+            profile_project_label(&app, &profile("claude", None)),
+            "Decide at launch"
+        );
+    }
 }

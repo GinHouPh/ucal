@@ -1090,7 +1090,7 @@ fn seed_profiles() -> Vec<Profile> {
         Profile {
             agent_missing: false,
             agent: "claude".into(),
-            project_override: None,
+            project_override: Some("~/work/ekklesia".into()),
             id: "implementation".into(),
             name: "Implementation".into(),
             desc: "Development profile with isolated worktree enabled.".into(),
