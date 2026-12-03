@@ -5,6 +5,9 @@ Code, Codex, Gemini CLI, Aider, OpenCode). It is not another agent: it starts
 the CLIs you already have in their own PTY-backed sessions, keeps them organised
 per project, and tells you when one needs your input or has exited.
 
+**Download:** prebuilt binaries for Windows, macOS (Apple silicon) and Linux are
+attached to the [latest release](https://github.com/GinHouPh/ucal/releases/latest).
+
 The UI is a faithful port of the interactive prototype in
 `ucal_full_interactive_prototype_v3.html`; the design contract lives in
 [docs/design-schema.md](docs/design-schema.md), and
