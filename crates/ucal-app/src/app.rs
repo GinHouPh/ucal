@@ -171,6 +171,10 @@ pub enum Modal {
         /// Typed secret values, keyed by secret id, until each row is saved.
         values: std::collections::HashMap<String, String>,
     },
+    /// Import a team config file from a typed or pasted path.
+    ImportTeamConfig {
+        path: String,
+    },
     /// The Ctrl+K command palette: query plus the highlighted row.
     Palette {
         query: String,
@@ -195,6 +199,7 @@ impl Modal {
             Self::AgentEdit { .. } => "Configure agent",
             Self::ProjectEdit { .. } => "Edit project",
             Self::ProfileEdit { .. } => "Edit profile",
+            Self::ImportTeamConfig { .. } => "Import team config",
             Self::Palette { .. } => "Command palette",
             Self::Help => "Keyboard shortcuts",
         }
@@ -215,6 +220,7 @@ impl Modal {
             Self::AgentEdit { .. } => "Save changes",
             Self::ProjectEdit { .. } => "Save project",
             Self::ProfileEdit { .. } => "Save profile",
+            Self::ImportTeamConfig { .. } => "Import",
             Self::Palette { .. } => "Run",
         }
     }

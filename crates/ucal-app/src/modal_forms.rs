@@ -241,6 +241,15 @@ pub fn body(
     actions: &mut Vec<crate::actions::Action>,
 ) {
     match modal {
+        Modal::ImportTeamConfig { path } => {
+            field(ui, "Config file path", |ui| {
+                full_input(ui, "m-import-path", path, "C:/team/ucal-team-config.toml")
+            });
+            hint(
+                ui,
+                "Agents and profiles are merged in: new agents are added, profiles are matched by name. Secret values never travel \u{2014} variable names are declared and stay empty until you fill them in.",
+            );
+        }
         // The palette renders in its own window (see `modals::palette`), never
         // through the standard modal body.
         Modal::Palette { .. } => {}

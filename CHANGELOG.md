@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Shareable team config (F14): Settings gains a Team config panel. Export
+  writes a TOML file next to the registry — every agent and profile, with
+  environment variable *names* but never their values — that can live in a
+  repo or dotfiles. Import merges it: new agents are added to the registry
+  (existing ones are left alone), profiles are matched by name and updated,
+  and missing variable names are declared with empty keychain entries. The
+  prototype engine refuses both by name.
+
 ## 0.4.0 — 2026-12-04
 
 ### Changed

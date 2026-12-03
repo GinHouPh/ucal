@@ -23,6 +23,10 @@ pub enum Action {
     DeleteSession(String),
     /// Export a session's terminal history to a text file.
     ExportTranscript(String),
+    /// Write the shareable team config next to the registry.
+    ExportTeamConfig,
+    /// Open the import dialog for a team config file.
+    ImportTeamConfig,
     CleanupWorktree(String),
     CleanupWorktrees,
     ClearActivityFilters,
@@ -138,6 +142,14 @@ impl AppState {
             }
             Action::ExportTranscript(id) => {
                 self.dispatch(Command::ExportTranscript { id });
+            }
+            Action::ExportTeamConfig => {
+                self.dispatch(Command::ExportTeamConfig);
+            }
+            Action::ImportTeamConfig => {
+                self.modal = Some(Modal::ImportTeamConfig {
+                    path: String::new(),
+                });
             }
             Action::CleanupWorktree(id) => {
                 self.modal = Some(Modal::ConfirmCleanup { session: id });
@@ -430,6 +442,11 @@ impl AppState {
                     project: (!project.is_empty()).then_some(project),
                     worktree,
                     readonly,
+                });
+            }
+            Modal::ImportTeamConfig { path } => {
+                self.dispatch(Command::ImportTeamConfig {
+                    path: path.trim().to_string(),
                 });
             }
             Modal::Palette { .. } => {} // the palette runs its own selection

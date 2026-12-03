@@ -582,6 +582,12 @@ pub enum Command {
     ExportTranscript {
         id: String,
     },
+    /// Write the shareable team config (agents and profiles, no secret values).
+    ExportTeamConfig,
+    /// Merge a team config file from the given path.
+    ImportTeamConfig {
+        path: String,
+    },
     Launch {
         agent: String,
         project: String,

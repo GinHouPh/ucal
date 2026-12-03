@@ -219,6 +219,12 @@ impl Engine for MockEngine {
                 "Transcript export needs a live session; the prototype has no real terminal."
                     .into(),
             )],
+            Command::ExportTeamConfig => vec![EngineEvent::Error(
+                "Team config export needs the live engine and its registry file.".into(),
+            )],
+            Command::ImportTeamConfig { .. } => vec![EngineEvent::Error(
+                "Team config import needs the live engine and its registry file.".into(),
+            )],
             Command::Launch {
                 agent,
                 project,
@@ -1115,6 +1121,23 @@ fn seed_profiles() -> Vec<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_config_commands_are_refused_in_the_prototype() {
+        let mut engine = MockEngine::default();
+        assert!(matches!(
+            engine.dispatch(Command::ExportTeamConfig).as_slice(),
+            [EngineEvent::Error(_)]
+        ));
+        assert!(matches!(
+            engine
+                .dispatch(Command::ImportTeamConfig {
+                    path: "x.toml".into()
+                })
+                .as_slice(),
+            [EngineEvent::Error(_)]
+        ));
+    }
 
     #[test]
     fn transcript_export_is_refused_in_the_prototype() {

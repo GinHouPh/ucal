@@ -149,6 +149,43 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     }
 
     panel(ui, |ui| {
+        panel_head(ui, "Team config", "", |_ui| {});
+        if app.is_live() {
+            crate::widgets::pad(ui, 14, 10, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if button(ui, "Export team config", BtnKind::Ghost).clicked() {
+                        actions.push(Action::ExportTeamConfig);
+                    }
+                    if button(ui, "Import team config…", BtnKind::Ghost).clicked() {
+                        actions.push(Action::ImportTeamConfig);
+                    }
+                });
+            });
+            static_row(
+                ui,
+                "Share agents and profiles",
+                "Exports a TOML file you can keep in a repo or dotfiles. Secret values never travel: variable names are declared and each machine fills its own keychain.",
+                None,
+                "",
+            );
+        } else {
+            static_row(
+                ui,
+                "Share agents and profiles",
+                "Team config export and import need the live engine and its registry file.",
+                None,
+                if app.is_live() {
+                    ""
+                } else {
+                    "Live engine only"
+                },
+            );
+        }
+    });
+    super::panel_gap(ui);
+
+    panel(ui, |ui| {
         panel_head(ui, "About UCAL", "", |_ui| {});
         static_row(
             ui,

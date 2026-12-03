@@ -413,6 +413,156 @@ impl LiveEngine {
         id.strip_prefix("pr")?.parse().ok()
     }
 
+    /// Writes the shareable team config next to the registry: every agent and
+    /// profile, with variable names but never their values.
+    fn export_team_config(&mut self) -> Vec<EngineEvent> {
+        let profiles = self.store.list_profiles().unwrap_or_default();
+        let text = match ucal_core::render_team_config(&self.registry.agents, &profiles) {
+            Ok(text) => text,
+            Err(error) => return vec![EngineEvent::Error(error.to_string())],
+        };
+        let Some(dir) = self.registry_path.parent() else {
+            return vec![EngineEvent::Error("No data directory.".into())];
+        };
+        let path = dir.join("team-config.toml");
+        match std::fs::write(&path, &text) {
+            Ok(()) => vec![EngineEvent::Toast(format!(
+                "Team config written to {}.",
+                path.display()
+            ))],
+            Err(error) => vec![EngineEvent::Error(format!(
+                "Team config export failed: {error}"
+            ))],
+        }
+    }
+
+    /// Merges a team config: new agents are added to the registry (existing
+    /// ones are left alone), profiles are upserted by name, and declared
+    /// variable names get keychain entries with no value yet.
+    fn import_team_config(&mut self, path: &str) -> Vec<EngineEvent> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                return vec![EngineEvent::Error(format!(
+                    "Team config import failed: {error}"
+                ))]
+            }
+        };
+        let (agents, profiles) = match ucal_core::parse_team_config(&text) {
+            Ok(parsed) => parsed,
+            Err(error) => return vec![EngineEvent::Error(error.to_string())],
+        };
+        let mut agents_added = 0usize;
+        let mut agents_skipped = 0usize;
+        for (id, definition) in &agents {
+            if self.registry.agents.iter().any(|(known, _)| known == id) {
+                agents_skipped += 1;
+                continue;
+            }
+            if let Err(error) =
+                self.registry
+                    .upsert_into(id, definition.clone(), &self.registry_path)
+            {
+                return vec![EngineEvent::Error(format!(
+                    "Team config import failed: {error}"
+                ))];
+            }
+            agents_added += 1;
+        }
+        if agents_added > 0 {
+            self.reload_agents();
+        }
+        let mut profiles_created = 0usize;
+        let mut profiles_updated = 0usize;
+        let mut variables_declared = 0usize;
+        for (name, team_profile) in &profiles {
+            let definition = ucal_core::ProfileDefinition {
+                name: name.clone(),
+                description: team_profile.description.clone(),
+                worktree: team_profile.worktree,
+                readonly: team_profile.readonly,
+                agent_id: team_profile.agent.clone(),
+                extra_args: team_profile.extra_args.clone(),
+                project_path: team_profile.project.clone(),
+                environment_variables: Vec::new(),
+            };
+            let existing = self
+                .store
+                .list_profiles()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|stored| stored.definition.name.trim() == name.trim());
+            let row = match existing {
+                Some(stored) => {
+                    let mut merged = definition.clone();
+                    // Variables the machine already declares are kept; the
+                    // config only adds names this machine is missing.
+                    merged.environment_variables = stored.definition.environment_variables.clone();
+                    if self.store.update_profile(stored.id, &merged).is_err() {
+                        return vec![EngineEvent::Error(
+                            "Team config import failed: could not update a profile.".into(),
+                        )];
+                    }
+                    profiles_updated += 1;
+                    stored.id
+                }
+                None => match self.store.create_profile(&definition) {
+                    Ok(row) => {
+                        profiles_created += 1;
+                        row
+                    }
+                    Err(error) => {
+                        return vec![EngineEvent::Error(format!(
+                            "Team config import failed: {error}"
+                        ))]
+                    }
+                },
+            };
+            for variable in &team_profile.variables {
+                let name = variable.trim().to_ascii_uppercase();
+                if name.is_empty() {
+                    continue;
+                }
+                let stored = self
+                    .store
+                    .list_profiles()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|stored| stored.id == row);
+                let Some(mut stored) = stored else {
+                    continue;
+                };
+                if stored
+                    .definition
+                    .environment_variables
+                    .iter()
+                    .any(|declared| declared.name == name)
+                {
+                    continue;
+                }
+                stored.definition.environment_variables.push(
+                    ucal_core::ProfileEnvironmentVariable {
+                        // Derived once; the value stays in the keychain.
+                        secret_id: format!("{row}-{}", crate::engine::slugify(&name)),
+                        name,
+                    },
+                );
+                if self.store.update_profile(row, &stored.definition).is_err() {
+                    return vec![EngineEvent::Error(
+                        "Team config import failed: could not declare a variable.".into(),
+                    )];
+                }
+                variables_declared += 1;
+            }
+        }
+        self.reload_profiles();
+        vec![EngineEvent::Toast(format!(
+            "Team config imported: {agents_added} agents added, {agents_skipped} already present; \
+             {profiles_created} profiles created, {profiles_updated} updated, \
+             {variables_declared} variables declared (no values moved)."
+        ))]
+    }
+
     /// Write a session's terminal history next to the workspace data and name
     /// the file after the project and label.
     fn export_transcript(&mut self, id: &str) -> Vec<EngineEvent> {
@@ -1127,6 +1277,8 @@ impl Engine for LiveEngine {
     fn dispatch(&mut self, command: Command) -> Vec<EngineEvent> {
         match command {
             Command::ExportTranscript { id } => self.export_transcript(&id),
+            Command::ExportTeamConfig => self.export_team_config(),
+            Command::ImportTeamConfig { path } => self.import_team_config(&path),
             Command::Launch {
                 agent,
                 project,
@@ -2807,6 +2959,72 @@ mod tests {
             matches!(relaunched.as_slice(), [EngineEvent::SessionCreated(_), ..]),
             "{relaunched:?}"
         );
+    }
+
+    #[test]
+    fn team_config_export_and_import_round_trips() {
+        let dir = temp_dir("team-config");
+        let (agents_added, profiles_created) = {
+            let mut engine = engine_at(&dir);
+            // Give the source a profile with a declared variable name.
+            let events = engine.dispatch(Command::AddProfile {
+                name: "Review".into(),
+                description: "Read-only pass".into(),
+                agent: "shell".into(),
+                project: None,
+                worktree: false,
+                readonly: true,
+            });
+            assert!(matches!(events.as_slice(), [EngineEvent::Toast(_)]));
+            let profile_row = engine.store.list_profiles().unwrap()[0].id;
+            let events = engine.dispatch(Command::AddProfileVariable {
+                profile: engine.snapshot().profiles[0].id.clone(),
+                name: "TEAM_TOKEN".into(),
+            });
+            assert!(matches!(events.as_slice(), [EngineEvent::Toast(_)]));
+            let _ = profile_row;
+
+            let events = engine.dispatch(Command::ExportTeamConfig);
+            let EngineEvent::Toast(message) = &events[0] else {
+                panic!("expected an export toast: {events:?}");
+            };
+            assert!(message.contains("team-config.toml"), "{message}");
+
+            let path = dir.join("team-config.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains("[agents.shell]"), "{text}");
+            assert!(text.contains("TEAM_TOKEN"), "{text}");
+            // The keychain value never travels: the machine had none anyway.
+            assert!(!text.to_lowercase().contains("secret"), "{text}");
+            (text.clone(), path)
+        };
+
+        // A fresh engine (fresh store, same registry file) imports the config.
+        let store = ucal_core::SqliteStore::open(dir.join("import.sqlite3")).unwrap();
+        let registry =
+            ucal_core::AgentRegistry::parse(&shell_agent_toml("other", "Other", None)).unwrap();
+        let mut importer = LiveEngine::with_registry_path(store, registry, dir.join("agents.toml"));
+        let import_path = profiles_created.display().to_string();
+        let events = importer.dispatch(Command::ImportTeamConfig { path: import_path });
+        let EngineEvent::Toast(summary) = &events[0] else {
+            panic!("expected an import toast: {events:?}");
+        };
+        assert!(summary.contains("1 agents added"), "{summary}");
+        assert!(summary.contains("1 profiles created"), "{summary}");
+        assert!(summary.contains("1 variables declared"), "{summary}");
+
+        // The imported profile is bound, flagged complete except the secret.
+        let snapshot = importer.snapshot();
+        let imported = snapshot
+            .profiles
+            .iter()
+            .find(|profile| profile.name == "Review")
+            .expect("the profile came across");
+        assert_eq!(imported.agent, "shell");
+        assert!(imported.readonly);
+        assert_eq!(imported.variables.len(), 1);
+        assert!(!imported.variables[0].has_value, "no value travelled");
+        let _ = agents_added;
     }
 
     #[test]

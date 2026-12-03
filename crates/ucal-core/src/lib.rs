@@ -129,6 +129,84 @@ struct AgentConfigFile {
     agents: HashMap<String, AgentDefinition>,
 }
 
+/// One profile in a shareable team config. Values never travel: variables
+/// carry names only, and the values stay in each machine's keychain.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TeamProfile {
+    pub agent: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub worktree: bool,
+    #[serde(default)]
+    pub readonly: bool,
+    #[serde(default)]
+    pub extra_args: Vec<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub variables: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Default)]
+struct TeamConfigFile {
+    #[serde(default)]
+    agents: HashMap<String, AgentDefinition>,
+    #[serde(default)]
+    profiles: HashMap<String, TeamProfile>,
+}
+
+/// Renders the shareable team config: every registry agent and every stored
+/// profile, with environment variable *names* but never their values.
+pub fn render_team_config(
+    agents: &[(String, AgentDefinition)],
+    profiles: &[StoredProfile],
+) -> Result<String> {
+    let file = TeamConfigFile {
+        agents: agents.iter().cloned().collect(),
+        profiles: profiles
+            .iter()
+            .map(|stored| {
+                (
+                    stored.definition.name.trim().to_string(),
+                    TeamProfile {
+                        agent: stored.definition.agent_id.clone(),
+                        description: stored.definition.description.clone(),
+                        worktree: stored.definition.worktree,
+                        readonly: stored.definition.readonly,
+                        extra_args: stored.definition.extra_args.clone(),
+                        project: stored.definition.project_path.clone(),
+                        variables: stored
+                            .definition
+                            .environment_variables
+                            .iter()
+                            .map(|variable| variable.name.clone())
+                            .collect(),
+                    },
+                )
+            })
+            .collect(),
+    };
+    let text = toml::to_string_pretty(&file).context("failed to render the team config")?;
+    // Round-trip first: never share something this code cannot read back.
+    parse_team_config(&text)?;
+    Ok(text)
+}
+
+/// The parsed contents of a shareable team config: agents keyed by id and
+/// profiles keyed by name.
+pub type TeamConfig = (Vec<(String, AgentDefinition)>, Vec<(String, TeamProfile)>);
+
+/// Parses a shareable team config into agents and profiles.
+pub fn parse_team_config(text: &str) -> Result<TeamConfig> {
+    let file: TeamConfigFile = toml::from_str(text).context("failed to read the team config")?;
+    let mut agents: Vec<_> = file.agents.into_iter().collect();
+    agents.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut profiles: Vec<_> = file.profiles.into_iter().collect();
+    profiles.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok((agents, profiles))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRegistry {
     pub agents: Vec<(String, AgentDefinition)>,
@@ -3590,6 +3668,52 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         assert_eq!(store.live_layout().unwrap(), LiveLayout::Grid6);
         drop(store);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn team_config_round_trips_without_secret_values() {
+        let agents = vec![(
+            "claude".to_string(),
+            AgentDefinition {
+                name: "Claude Code".into(),
+                executable: "claude".into(),
+                enabled: true,
+                args: vec!["--verbose".into()],
+                version_check: None,
+                waiting_for_input: Vec::new(),
+            },
+        )];
+        let profiles = vec![StoredProfile {
+            id: 7,
+            definition: ProfileDefinition {
+                name: "Review".into(),
+                description: "Read-only pass".into(),
+                worktree: false,
+                readonly: true,
+                agent_id: "claude".into(),
+                extra_args: vec!["--dry".into()],
+                project_path: Some("~/work/ekklesia".into()),
+                environment_variables: vec![ProfileEnvironmentVariable {
+                    name: "ANTHROPIC_API_KEY".into(),
+                    secret_id: "7-anthropic_api_key".into(),
+                }],
+            },
+        }];
+        let text = render_team_config(&agents, &profiles).unwrap();
+        assert!(text.contains("ANTHROPIC_API_KEY"));
+        assert!(
+            !text.contains("sk-"),
+            "no secret values in the file: {text}"
+        );
+        let (agents_back, profiles_back) = parse_team_config(&text).unwrap();
+        assert_eq!(agents_back.len(), 1);
+        assert_eq!(agents_back[0].0, "claude");
+        assert_eq!(profiles_back.len(), 1);
+        assert_eq!(profiles_back[0].0, "Review");
+        let profile = &profiles_back[0].1;
+        assert_eq!(profile.agent, "claude");
+        assert_eq!(profile.variables, vec!["ANTHROPIC_API_KEY".to_string()]);
+        assert_eq!(profile.project.as_deref(), Some("~/work/ekklesia"));
     }
 
     #[test]
