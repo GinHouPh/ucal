@@ -59,7 +59,7 @@ impl eframe::App for UcalApp {
         }
 
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
-            actions.push(Action::QuickSwitch);
+            actions.push(Action::Palette);
         }
         // Ctrl+L: jump to the live canvas of the current project.
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
@@ -70,7 +70,9 @@ impl eframe::App for UcalApp {
         }
         // Dialogs confirm on Enter; the terminal gets Enter only when no dialog
         // is open (the input pump skips that case).
+        let palette_open = matches!(self.state.modal, Some(crate::app::Modal::Palette { .. }));
         if self.state.modal.is_some()
+            && !palette_open
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
         {
             actions.push(Action::ConfirmModal);
@@ -237,7 +239,7 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             actions.push(Action::Notifications);
         }
         if search_button(ui).clicked() {
-            actions.push(Action::QuickSwitch);
+            actions.push(Action::Palette);
         }
     });
 }

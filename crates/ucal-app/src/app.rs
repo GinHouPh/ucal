@@ -165,8 +165,10 @@ pub enum Modal {
         /// Typed secret values, keyed by secret id, until each row is saved.
         values: std::collections::HashMap<String, String>,
     },
-    QuickSwitch {
-        page: Page,
+    /// The Ctrl+K command palette: query plus the highlighted row.
+    Palette {
+        query: String,
+        selected: usize,
     },
     Help,
 }
@@ -187,7 +189,7 @@ impl Modal {
             Self::AgentEdit { .. } => "Configure agent",
             Self::ProjectEdit { .. } => "Edit project",
             Self::ProfileEdit { .. } => "Edit profile",
-            Self::QuickSwitch { .. } => "Quick switch",
+            Self::Palette { .. } => "Command palette",
             Self::Help => "Keyboard shortcuts",
         }
     }
@@ -207,7 +209,7 @@ impl Modal {
             Self::AgentEdit { .. } => "Save changes",
             Self::ProjectEdit { .. } => "Save project",
             Self::ProfileEdit { .. } => "Save profile",
-            Self::QuickSwitch { .. } => "Open selected",
+            Self::Palette { .. } => "Run",
         }
     }
 }
@@ -220,6 +222,10 @@ pub struct Toast {
 
 pub struct AppState {
     pub page: Page,
+    /// Set when `apply` changed which modal is open, so the modal shell can
+    /// ignore the very click that opened it (it is still this frame's pointer
+    /// event and would otherwise read as a click outside the new dialog).
+    pub modal_opened_this_frame: bool,
     pub sidebar_collapsed: bool,
     pub status_filter: String,
     pub project_filter: String,
@@ -271,6 +277,7 @@ impl AppState {
     fn new(engine: Box<dyn Engine>, engine_label: &'static str) -> Self {
         let snapshot = engine.snapshot();
         Self {
+            modal_opened_this_frame: false,
             page: Page::Overview,
             sidebar_collapsed: snapshot.sidebar_collapsed,
             status_filter: "all".into(),

@@ -1,6 +1,72 @@
 //! Modal bodies: one form per prototype `openModal` call.
 
 use crate::app::{AppState, Modal, Page};
+
+/// One row of the Ctrl+K command palette.
+pub struct PaletteEntry {
+    pub label: String,
+    pub hint: &'static str,
+    pub action: crate::actions::Action,
+}
+
+/// Everything the palette can run, in display order: navigation, launches,
+/// then workspace utilities.
+pub fn palette_entries(app: &AppState) -> Vec<PaletteEntry> {
+    let mut entries = Vec::new();
+    for page in [
+        Page::Overview,
+        Page::Sessions,
+        Page::Activity,
+        Page::Agents,
+        Page::Projects,
+        Page::Profiles,
+        Page::Settings,
+    ] {
+        entries.push(PaletteEntry {
+            label: format!("Go to {}", page.breadcrumb()),
+            hint: "Navigate",
+            action: crate::actions::Action::Go(page),
+        });
+    }
+    let profile = app
+        .profiles()
+        .first()
+        .map(|profile| profile.id.clone())
+        .unwrap_or_default();
+    for project in app.projects() {
+        for agent in app.launchable_agents() {
+            entries.push(PaletteEntry {
+                label: format!("Launch {} in {}", agent.name, project.name),
+                hint: "Launch",
+                action: crate::actions::Action::OpenModal(Modal::Launch {
+                    agent: agent.id.clone(),
+                    project: project.id.clone(),
+                    profile: profile.clone(),
+                    label: String::new(),
+                }),
+            });
+        }
+    }
+    entries.push(PaletteEntry {
+        label: "Toggle light / dark theme".to_string(),
+        hint: "Settings",
+        action: crate::actions::Action::ToggleSetting("theme".into()),
+    });
+    entries.push(PaletteEntry {
+        label: "Export activity as JSON".to_string(),
+        hint: "Activity",
+        action: crate::actions::Action::ExportActivity,
+    });
+    entries
+}
+
+/// Substring filter, case-insensitive, over label and hint.
+pub fn palette_matches(entry: &PaletteEntry, query: &str) -> bool {
+    let query = query.to_lowercase();
+    query.is_empty()
+        || entry.label.to_lowercase().contains(&query)
+        || entry.hint.to_lowercase().contains(&query)
+}
 use crate::collections::choice_slot;
 use crate::theme::*;
 use crate::widgets::{
@@ -58,6 +124,9 @@ pub fn body(
     actions: &mut Vec<crate::actions::Action>,
 ) {
     match modal {
+        // The palette renders in its own window (see `modals::palette`), never
+        // through the standard modal body.
+        Modal::Palette { .. } => {}
         Modal::Launch {
             agent,
             project,
@@ -424,28 +493,8 @@ pub fn body(
                 });
             });
         }
-        Modal::QuickSwitch { page } => {
-            let options = [
-                Page::Overview,
-                Page::Sessions,
-                Page::Activity,
-                Page::Agents,
-                Page::Projects,
-                Page::Profiles,
-                Page::Settings,
-            ];
-            field(ui, "Navigate to a workspace area", |ui| {
-                let choices = options.to_vec();
-                choice_grid(ui, &choices, 40.0, |ui, candidate, rect| {
-                    let title = candidate.breadcrumb();
-                    if nav_slot(ui, rect, *page == *candidate, title).clicked() {
-                        *page = *candidate;
-                    }
-                });
-            });
-        }
         Modal::Help => {
-            shortcut(ui, "Ctrl / Cmd + K", "Quick switch");
+            shortcut(ui, "Ctrl / Cmd + K", "Command palette");
             shortcut(ui, "Ctrl / Cmd + L", "Live canvas");
             shortcut(ui, "Enter / Esc", "Confirm / close dialog");
             shortcut(ui, "Click session card", "Focus session");
@@ -522,52 +571,6 @@ fn launch(
     });
 }
 
-fn nav_slot(
-    ui: &mut Ui,
-    rect: eframe::egui::Rect,
-    selected: bool,
-    title: &str,
-) -> eframe::egui::Response {
-    let response = ui.interact(
-        rect,
-        ui.id().with(("nav-choice", title)),
-        eframe::egui::Sense::click(),
-    );
-    let (bg, stroke) = if selected {
-        (
-            CHOICE_SEL_BG(),
-            eframe::egui::Stroke::new(1.0_f32, CHOICE_SEL_LINE()),
-        )
-    } else {
-        (CHOICE_BG(), eframe::egui::Stroke::new(1.0_f32, LINE()))
-    };
-    ui.painter()
-        .rect(rect, cr(8), bg, stroke, eframe::egui::StrokeKind::Inside);
-    let inner = rect.shrink2(Vec2::new(9.0, 0.0));
-    ui.scope_builder(
-        eframe::egui::UiBuilder::new()
-            .max_rect(inner)
-            .layout(eframe::egui::Layout::left_to_right(
-                eframe::egui::Align::Center,
-            )),
-        |ui| {
-            ui.set_clip_rect(inner);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                text(ui, title.to_string(), sans(11.0), TEXT());
-                ui.add_space(2.0);
-                text(
-                    ui,
-                    format!("Open {}", title.to_lowercase()),
-                    sans(9.0),
-                    DIM(),
-                );
-            });
-        },
-    );
-    response.on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
-}
-
 fn detail(ui: &mut Ui, label: &str, value: &str, strong: bool) {
     field(ui, label, |ui| {
         if strong {
@@ -605,4 +608,75 @@ fn shortcut(ui: &mut Ui, keys: &str, action: &str) {
 fn hint(ui: &mut Ui, message: &str) {
     ui.add_space(2.0);
     wrapped(ui, message, sans(9.0), DIM());
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn entries_cover_navigation_launch_and_utilities() {
+        let app = AppState::default();
+        let entries = palette_entries(&app);
+        assert!(entries
+            .iter()
+            .any(|entry| entry.label == "Go to All sessions" && entry.hint == "Navigate"));
+        // One launch entry per project × launchable agent.
+        let launches = entries
+            .iter()
+            .filter(|entry| entry.hint == "Launch")
+            .count();
+        assert_eq!(
+            launches,
+            app.projects().len() * app.launchable_agents().len()
+        );
+        assert!(entries
+            .iter()
+            .any(|entry| entry.label.contains("theme") && entry.hint == "Settings"));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.label.contains("Export activity") && entry.hint == "Activity"));
+    }
+
+    #[test]
+    fn the_query_filters_entries_case_insensitively() {
+        let app = AppState::default();
+        let entries = palette_entries(&app);
+        let hits = |query: &str| {
+            entries
+                .iter()
+                .filter(|entry| palette_matches(entry, query))
+                .count()
+        };
+        assert!(hits("SESSION") < entries.len());
+        assert!(hits("session") == hits("SESSION"));
+        assert_eq!(hits("zzz-no-such-entry"), 0);
+        // An empty query shows everything.
+        assert_eq!(hits(""), entries.len());
+    }
+
+    #[test]
+    fn a_launch_entry_opens_the_launch_modal_prefilled() {
+        let mut app = AppState::default();
+        let entries = palette_entries(&app);
+        let entry = entries
+            .iter()
+            .find(|entry| entry.hint == "Launch")
+            .expect("at least one launch entry");
+        app.apply(entry.action.clone());
+        assert!(matches!(app.modal, Some(Modal::Launch { .. })));
+    }
+
+    #[test]
+    fn the_palette_action_opens_the_palette() {
+        let mut app = AppState::default();
+        app.apply(crate::actions::Action::Palette);
+        assert!(matches!(
+            app.modal,
+            Some(Modal::Palette {
+                query: _,
+                selected: 0
+            })
+        ));
+    }
 }

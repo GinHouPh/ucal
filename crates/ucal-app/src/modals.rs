@@ -6,9 +6,17 @@ use crate::widgets::{button, hline, text, BtnKind};
 use eframe::egui::{self, Align, Frame, Layout, Margin, Order, Stroke, Vec2};
 
 pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::actions::Action>) {
+    // Consume the open-frame marker before anything reads it, so a modal
+    // opened by a click does not close itself on that same click.
+    let fresh = std::mem::take(&mut app.modal_opened_this_frame);
     let Some(mut modal) = app.modal.take() else {
         return;
     };
+    if matches!(modal, crate::app::Modal::Palette { .. }) {
+        let closed = palette(app, ctx, &mut modal, actions, fresh);
+        app.modal = if closed { None } else { Some(modal) };
+        return;
+    }
     let screen = ctx.content_rect();
     let width = (screen.width() - 36.0).min(540.0);
     let body_max_height = (screen.height() * 0.9 - 150.0).max(120.0);
@@ -86,14 +94,15 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
                 });
         });
 
-    let clicked_outside = ctx.input(|input| {
-        input
-            .pointer
-            .any_click()
-            .then(|| input.pointer.interact_pos())
-            .flatten()
-            .is_some_and(|position| !area.response.rect.contains(position))
-    });
+    let clicked_outside = !fresh
+        && ctx.input(|input| {
+            input
+                .pointer
+                .any_click()
+                .then(|| input.pointer.interact_pos())
+                .flatten()
+                .is_some_and(|position| !area.response.rect.contains(position))
+        });
     if clicked_outside {
         close = true;
     }
@@ -106,6 +115,183 @@ pub fn ui(app: &mut AppState, ctx: &egui::Context, actions: &mut Vec<crate::acti
     } else {
         app.modal = Some(modal);
     }
+}
+
+/// The Ctrl+K command palette: a top-anchored type-to-filter window with
+/// keyboard-first navigation (up/down to select, Enter to run, Esc to close).
+/// Returns `true` when the palette should close.
+fn palette(
+    app: &mut AppState,
+    ctx: &egui::Context,
+    modal: &mut crate::app::Modal,
+    actions: &mut Vec<crate::actions::Action>,
+    fresh: bool,
+) -> bool {
+    let crate::app::Modal::Palette { query, selected } = modal else {
+        return false;
+    };
+    let screen = ctx.content_rect();
+
+    ctx.layer_painter(egui::LayerId::new(
+        Order::Middle,
+        egui::Id::new("ucal-backdrop"),
+    ))
+    .rect_filled(screen, 0, BACKDROP());
+
+    let entries = crate::modal_forms::palette_entries(app);
+    let filtered: Vec<&crate::modal_forms::PaletteEntry> = entries
+        .iter()
+        .filter(|entry| crate::modal_forms::palette_matches(entry, query))
+        .collect();
+    if *selected >= filtered.len() {
+        *selected = filtered.len().saturating_sub(1);
+    }
+
+    let mut run: Option<usize> = None;
+    let mut close = false;
+
+    let area = egui::Area::new(egui::Id::new("ucal-palette"))
+        .order(Order::Foreground)
+        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 64.0))
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(MODAL_BG())
+                .stroke(Stroke::new(1.0_f32, MODAL_LINE()))
+                .corner_radius(cr(12))
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 18],
+                    blur: 60,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(0xa0),
+                })
+                .show(ui, |ui| {
+                    ui.set_width(480.0);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+                    crate::widgets::pad(ui, 14, 12, |ui| {
+                        let field = egui::TextEdit::singleline(query)
+                            .hint_text("Type a command or destination…")
+                            .desired_width(f32::INFINITY);
+                        let response = ui.add(field);
+                        response.request_focus();
+                    });
+                    hline(ui, LINE());
+
+                    egui::ScrollArea::vertical()
+                        .max_height(320.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = Vec2::ZERO;
+                            for (index, entry) in filtered.iter().enumerate() {
+                                let height = 30.0;
+                                let (rect, response) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), height),
+                                    egui::Sense::click(),
+                                );
+                                let picked = *selected == index;
+                                let ink = if picked { TEXT() } else { MUTED() };
+                                if picked {
+                                    ui.painter().rect_filled(rect, 0, PANEL2());
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(
+                                            rect.left_top(),
+                                            Vec2::new(2.0, height),
+                                        ),
+                                        0,
+                                        GREEN(),
+                                    );
+                                }
+                                let label = ui.painter().layout_no_wrap(
+                                    entry.label.clone(),
+                                    crate::theme::sans(12.5),
+                                    ink,
+                                );
+                                ui.painter().galley(
+                                    egui::pos2(
+                                        rect.left() + 12.0,
+                                        rect.center().y - label.size().y / 2.0,
+                                    ),
+                                    label,
+                                    ink,
+                                );
+                                let hint = ui.painter().layout_no_wrap(
+                                    entry.hint.to_string(),
+                                    crate::theme::mono(8.5),
+                                    DIM(),
+                                );
+                                ui.painter().galley(
+                                    egui::pos2(
+                                        rect.right() - 12.0 - hint.size().x,
+                                        rect.center().y - hint.size().y / 2.0,
+                                    ),
+                                    hint,
+                                    DIM(),
+                                );
+                                if response.hovered() {
+                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                if response.clicked() {
+                                    run = Some(index);
+                                }
+                            }
+                            if filtered.is_empty() {
+                                crate::widgets::pad(ui, 14, 10, |ui| {
+                                    text(
+                                        ui,
+                                        "Nothing matches that query.",
+                                        crate::theme::sans(12.0),
+                                        MUTED(),
+                                    );
+                                });
+                            }
+                        });
+                    hline(ui, LINE());
+
+                    crate::widgets::pad(ui, 12, 9, |ui| {
+                        text(
+                            ui,
+                            "\u{2191}\u{2193} select \u{b7} Enter run \u{b7} Esc close",
+                            crate::theme::mono(9.0),
+                            DIM(),
+                        );
+                    });
+                });
+        });
+
+    let clicked_outside = !fresh
+        && ctx.input(|input| {
+            input
+                .pointer
+                .any_click()
+                .then(|| input.pointer.interact_pos())
+                .flatten()
+                .is_some_and(|position| !area.response.rect.contains(position))
+        });
+    if clicked_outside {
+        close = true;
+    }
+
+    // Keyboard-first: the arrows move the selection, Enter runs it. The global
+    // Enter-confirm in `main` skips the palette so it cannot double-fire.
+    ctx.input_mut(|input| {
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) && !filtered.is_empty() {
+            *selected = (*selected + 1) % filtered.len();
+        }
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) && !filtered.is_empty() {
+            *selected = (*selected + filtered.len() - 1) % filtered.len();
+        }
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::Enter) {
+            run = Some(*selected);
+        }
+    });
+
+    if let Some(index) = run {
+        if let Some(entry) = filtered.get(index) {
+            actions.push(entry.action.clone());
+            close = true;
+        }
+    }
+    close
 }
 
 /// `.toast`: bottom-right notice, visible for 2.4 s.

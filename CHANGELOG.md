@@ -11,6 +11,20 @@
 
 ### Added
 
+- A real command palette (F11): Ctrl+K or the header search pill opens a
+  type-to-filter palette with navigation, one launch entry per project and
+  agent, theme toggle and activity export. Arrow keys move the selection,
+  Enter runs it, Esc closes; the old click-only quick-switch grid is gone.
+
+### Fixed
+
+- Modals opened by clicking a control outside the dialog's own rect (the
+  header search pill, the top-right launch button) closed themselves on the
+  frame they opened, because the opening click was still that frame's pointer
+  event. The shell now ignores the opening click.
+
+### Added
+
 - Custom window chrome: the native title bar is gone; the app draws its own
   header with drag-to-move, double-click to maximise, and minimise / maximise /
   close buttons. Invisible resize strips cover the window edges and corners,

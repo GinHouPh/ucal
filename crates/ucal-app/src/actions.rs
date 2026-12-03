@@ -56,7 +56,8 @@ pub enum Action {
     ToggleSidebar,
     Notifications,
     Help,
-    QuickSwitch,
+    /// Open the Ctrl+K command palette.
+    Palette,
     SetStatusFilter(String),
     SetProjectFilter(String),
     SetLiveProject(String),
@@ -67,6 +68,7 @@ pub enum Action {
 
 impl AppState {
     pub fn apply(&mut self, action: Action) {
+        let before = self.modal.as_ref().map(std::mem::discriminant);
         match action {
             Action::Go(page) => self.page = page,
             Action::OpenModal(modal) => self.modal = Some(modal),
@@ -261,7 +263,12 @@ impl AppState {
                 self.notify("Showing recent workspace events.");
             }
             Action::Help => self.modal = Some(Modal::Help),
-            Action::QuickSwitch => self.modal = Some(Modal::QuickSwitch { page: self.page }),
+            Action::Palette => {
+                self.modal = Some(Modal::Palette {
+                    query: String::new(),
+                    selected: 0,
+                })
+            }
             Action::SetStatusFilter(value) => self.status_filter = value,
             Action::SetProjectFilter(value) => self.project_filter = value,
             Action::SetLiveProject(value) => {
@@ -275,6 +282,10 @@ impl AppState {
             }
             Action::SetActivityType(value) => self.activity_type = value,
             Action::SetActivityProject(value) => self.activity_project = value,
+        }
+        let after = self.modal.as_ref().map(std::mem::discriminant);
+        if before != after {
+            self.modal_opened_this_frame = true;
         }
     }
 
@@ -406,7 +417,7 @@ impl AppState {
                     readonly,
                 });
             }
-            Modal::QuickSwitch { page } => self.page = page,
+            Modal::Palette { .. } => {} // the palette runs its own selection
             Modal::ConfirmStop { session } => {
                 self.dispatch(Command::StopSession { id: session });
             }
