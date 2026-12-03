@@ -38,11 +38,11 @@ pub fn button(ui: &mut Ui, label: &str, kind: BtnKind) -> Response {
             Some(GHOST_HOVER_LINE()),
         ),
         BtnKind::Icon => (
-            sans(12.0),
+            sans(11.0),
             MUTED(),
             Some(PANEL()),
             Some(LINE()),
-            Vec2::new(9.0, 8.0),
+            Vec2::new(7.0, 4.0),
             TEXT(),
             Some(PANEL()),
             Some(HOVER_LINE()),
@@ -118,7 +118,7 @@ pub fn button_fill(ui: &mut Ui, label: &str, kind: BtnKind, width: f32) -> Respo
     let (font, base_text, pad) = match kind {
         BtnKind::Primary => (bold(13.0), PRIMARY_TEXT(), Vec2::new(13.0, 9.0)),
         BtnKind::Ghost => (sans(13.0), TEXT(), Vec2::new(12.0, 9.0)),
-        BtnKind::Icon => (sans(12.0), MUTED(), Vec2::new(9.0, 8.0)),
+        BtnKind::Icon => (sans(11.0), MUTED(), Vec2::new(7.0, 4.0)),
         BtnKind::Mini => (sans(9.0), MUTED(), Vec2::new(7.0, 5.0)),
         BtnKind::Small => (sans(10.0), MUTED(), Vec2::new(5.0, 5.0)),
     };

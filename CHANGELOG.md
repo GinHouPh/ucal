@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- The live engine is now the default, so the app opens on your real workspace
+  with no seeded data; `UCAL_ENGINE=prototype` opts into the design demo.
+- The header is a slim 34px strip with smaller controls, all vertically
+  centred.
+
 ### Added
 
 - Custom window chrome: the native title bar is gone; the app draws its own

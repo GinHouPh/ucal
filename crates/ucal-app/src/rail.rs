@@ -141,9 +141,9 @@ fn brand(ui: &mut Ui, collapsed: bool) {
     let ctx = ui.ctx().clone();
     let width = ui.available_width();
     // One header-height row, so the rail top and the top bar line up.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 40.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 34.0), Sense::hover());
     chrome::title_drag(ui, "ucal-rail-drag", rect, &ctx);
-    let size = 27.0;
+    let size = 22.0;
     let logo_rect = if collapsed {
         egui::Rect::from_center_size(rect.center(), Vec2::splat(size))
     } else {
@@ -159,7 +159,7 @@ fn brand(ui: &mut Ui, collapsed: bool) {
     );
     let galley = ui.painter().layout_no_wrap(
         "u".to_owned(),
-        black(17.0),
+        black(14.0),
         eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
     );
     ui.painter().galley(
@@ -170,7 +170,7 @@ fn brand(ui: &mut Ui, collapsed: bool) {
     if !collapsed {
         let brand = ui
             .painter()
-            .layout_no_wrap("ucal".to_owned(), black(15.0), TEXT());
+            .layout_no_wrap("ucal".to_owned(), black(13.0), TEXT());
         ui.painter().galley(
             egui::pos2(
                 logo_rect.right() + 10.0,
@@ -180,7 +180,7 @@ fn brand(ui: &mut Ui, collapsed: bool) {
             TEXT(),
         );
     }
-    ui.add_space(4.0);
+    ui.add_space(2.0);
 }
 
 fn nav_label(ui: &mut Ui, label: &str, action: Option<&str>) -> Option<bool> {

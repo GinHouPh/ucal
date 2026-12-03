@@ -98,7 +98,7 @@ impl eframe::App for UcalApp {
             });
 
         egui::TopBottomPanel::top("ucal-top")
-            .exact_height(40.0)
+            .exact_height(34.0)
             .frame(Frame::new().fill(TOP()))
             .show(ctx, |ui| {
                 top_bar(&mut self.state, ui, &mut actions);
@@ -222,9 +222,9 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         {
             actions.push(Action::ToggleSidebar);
         }
-        text(ui, "Workspace", sans(12.0), MUTED());
-        text(ui, "/", sans(12.0), DIM());
-        text(ui, app.page.breadcrumb(), bold(12.0), TEXT());
+        text(ui, "Workspace", sans(11.0), MUTED());
+        text(ui, "/", sans(11.0), DIM());
+        text(ui, app.page.breadcrumb(), bold(11.0), TEXT());
     });
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -243,11 +243,11 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 fn avatar(ui: &mut Ui, initial: &str) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 14.0, AVATAR_BG());
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+    ui.painter().circle_filled(rect.center(), 11.0, AVATAR_BG());
     let galley = ui
         .painter()
-        .layout_no_wrap(initial.to_owned(), bold(11.0), AVATAR_TEXT());
+        .layout_no_wrap(initial.to_owned(), bold(10.0), AVATAR_TEXT());
     let position = rect.center() - galley.size() / 2.0;
     ui.painter().galley(position, galley, AVATAR_TEXT());
 }
@@ -257,13 +257,13 @@ fn search_button(ui: &mut Ui) -> Response {
     let key_font = mono(9.0);
     let label = ui
         .painter()
-        .layout_no_wrap("⚲  Search anything".to_owned(), sans(12.0), MUTED());
+        .layout_no_wrap("⚲  Search anything".to_owned(), sans(11.0), MUTED());
     let key = ui
         .painter()
         .layout_no_wrap("Ctrl K".to_owned(), key_font, DIM());
     let size = Vec2::new(
-        label.size().x + key.size().x + 46.0,
-        label.size().y.max(key.size().y) + 22.0,
+        label.size().x + key.size().x + 36.0,
+        label.size().y.max(key.size().y) + 14.0,
     );
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let hovered = response.hovered();
@@ -277,7 +277,7 @@ fn search_button(ui: &mut Ui) -> Response {
     let color = if hovered { TEXT() } else { MUTED() };
     let label = ui
         .painter()
-        .layout_no_wrap("⚲  Search anything".to_owned(), sans(12.0), color);
+        .layout_no_wrap("⚲  Search anything".to_owned(), sans(11.0), color);
     ui.painter().galley(
         egui::pos2(rect.left() + 11.0, rect.center().y - label.size().y / 2.0),
         label,
@@ -313,9 +313,10 @@ fn main() -> eframe::Result<()> {
             .with_decorations(false),
         ..Default::default()
     };
-    // `UCAL_ENGINE=live` starts real PTY sessions against the local store;
-    // anything else (including a failed bootstrap) keeps the prototype data.
-    let live = matches!(std::env::var("UCAL_ENGINE").as_deref(), Ok("live"));
+    // The live engine is the default: real PTY sessions against the local
+    // store, with no seeded data. `UCAL_ENGINE=prototype` asks for the
+    // prototype's mock workspace instead (the design demo).
+    let live = !matches!(std::env::var("UCAL_ENGINE").as_deref(), Ok("prototype"));
     let mut startup_error = None;
     let state = if live {
         match AppState::live() {

@@ -26,10 +26,11 @@ The live canvas runs one real PTY per tile:
 The UI never talks to the platform directly. It reads an immutable `Snapshot`
 and sends `Command`s through the `Engine` seam, so the same interface runs on:
 
-- **the prototype engine** (default) — the prototype's mock data and copy, for
-  reviewing the design in isolation; and
-- **the live engine** (`UCAL_ENGINE=live`) — real PTY sessions backed by SQLite,
-  the OS keychain and `agents.toml`.
+- **the live engine** (default) — real PTY sessions backed by SQLite, the OS
+  keychain and `agents.toml`, starting from your real workspace with no seeded
+  data; and
+- **the prototype engine** (`UCAL_ENGINE=prototype`) — the prototype's mock
+  data and copy, for reviewing the design in isolation.
 
 Every behaviour the live engine cannot honour is refused by name or shown as a
 statement, never offered as a switch that does nothing. Telemetry does not
