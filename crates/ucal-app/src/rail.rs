@@ -2,6 +2,7 @@
 
 use crate::actions::Action;
 use crate::app::{AppState, Modal, Page};
+use crate::chrome;
 use crate::theme::*;
 use crate::widgets::{button, text, BtnKind};
 use eframe::egui::{self, Align, Layout, Response, Sense, Stroke, Ui, Vec2};
@@ -9,23 +10,18 @@ use eframe::egui::{self, Align, Layout, Response, Sense, Stroke, Ui, Vec2};
 pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     let collapsed = app.sidebar_collapsed;
     let height = (ui.available_height() - 10.0).max(220.0);
+    // The rail is the full window height now, so it is a flat surface with a
+    // single visible edge (the right one) instead of a floating rounded card.
     egui::Frame::new()
         .fill(SIDE_RAIL())
-        .stroke(Stroke::new(1.0_f32, LINE()))
-        .corner_radius(cr(16))
-        .inner_margin(egui::Margin::symmetric(if collapsed { 7 } else { 10 }, 13))
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 8],
-            blur: 28,
-            spread: 0,
-            color: egui::Color32::from_black_alpha(0x22),
-        })
+        .stroke(Stroke::new(1.0_f32, BRAND_LINE()))
+        .inner_margin(egui::Margin::symmetric(10, 0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(height);
             ui.spacing_mut().item_spacing.y = 1.0;
 
-            brand(ui, collapsed);
+            brand(ui, collapsed, actions);
             if !collapsed {
                 nav_label(ui, "Workspace", None);
             }
@@ -141,61 +137,78 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         });
 }
 
-fn brand(ui: &mut Ui, collapsed: bool) {
+fn brand(ui: &mut Ui, collapsed: bool, actions: &mut Vec<Action>) {
+    let ctx = ui.ctx().clone();
     let width = ui.available_width();
-    let response = egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(if collapsed { 0 } else { 7 }, 0))
-        .show(ui, |ui| {
-            ui.set_width(width);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 38.0), Sense::hover());
-            let size = 27.0;
-            let logo_rect = if collapsed {
-                egui::Rect::from_center_size(rect.center(), Vec2::splat(size))
-            } else {
-                egui::Rect::from_min_size(
-                    egui::pos2(rect.left(), rect.center().y - size / 2.0),
-                    Vec2::splat(size),
-                )
-            };
-            ui.painter().rect_filled(
-                logo_rect,
-                cr(9),
-                eframe::egui::Color32::from_rgb(0xbf, 0xf4, 0xd5),
-            );
-            let galley = ui.painter().layout_no_wrap(
-                "u".to_owned(),
-                black(17.0),
-                eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
-            );
-            ui.painter().galley(
-                logo_rect.center() - galley.size() / 2.0,
-                galley,
-                eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
-            );
-            if !collapsed {
-                let name = ui
-                    .painter()
-                    .layout_no_wrap("ucal".to_owned(), black(14.0), TEXT());
-                ui.painter().galley(
-                    egui::pos2(
-                        logo_rect.right() + 10.0,
-                        rect.center().y - name.size().y / 2.0,
-                    ),
-                    name,
-                    TEXT(),
-                );
-            }
-        })
-        .response;
-    ui.painter().hline(
-        response.rect.x_range().shrink(0.0),
-        response.rect.bottom() - 0.5,
-        Stroke::new(1.0_f32, BRAND_LINE()),
+    // One title-bar-height row, so the rail top and the top bar line up.
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 60.0), Sense::hover());
+    chrome::title_drag(ui, "ucal-rail-drag", rect, &ctx);
+    let size = 27.0;
+    let logo_rect = if collapsed {
+        egui::Rect::from_center_size(rect.center(), Vec2::splat(size))
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 7.0, rect.center().y - size / 2.0),
+            Vec2::splat(size),
+        )
+    };
+    ui.painter().rect_filled(
+        logo_rect,
+        cr(9),
+        eframe::egui::Color32::from_rgb(0xbf, 0xf4, 0xd5),
     );
-    ui.add_space(7.0);
+    let galley = ui.painter().layout_no_wrap(
+        "u".to_owned(),
+        black(17.0),
+        eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
+    );
+    ui.painter().galley(
+        logo_rect.center() - galley.size() / 2.0,
+        galley,
+        eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
+    );
+    if !collapsed {
+        let brand = ui
+            .painter()
+            .layout_no_wrap("ucal".to_owned(), black(15.0), TEXT());
+        ui.painter().galley(
+            egui::pos2(
+                logo_rect.right() + 10.0,
+                rect.center().y - brand.size().y / 2.0,
+            ),
+            brand,
+            TEXT(),
+        );
+        // The collapse control lives in the rail, where the sidebar it folds is.
+        let slot = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 30.0, rect.center().y - 13.0),
+            Vec2::new(24.0, 26.0),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(slot)
+                .layout(Layout::top_down(Align::Center)),
+        );
+        if button(&mut child, "«", crate::widgets::BtnKind::Icon).clicked() {
+            actions.push(crate::actions::Action::ToggleSidebar);
+        }
+    } else {
+        let slot = egui::Rect::from_min_size(
+            egui::pos2(rect.center().x - 12.0, rect.bottom() + 4.0),
+            Vec2::new(24.0, 24.0),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(slot)
+                .layout(Layout::top_down(Align::Center)),
+        );
+        if button(&mut child, "»", crate::widgets::BtnKind::Icon).clicked() {
+            actions.push(crate::actions::Action::ToggleSidebar);
+        }
+    }
+    ui.add_space(6.0);
 }
 
-/// `.navlabel`; the pinned-projects header carries an add button.
 fn nav_label(ui: &mut Ui, label: &str, action: Option<&str>) -> Option<bool> {
     let mut clicked = false;
     egui::Frame::new()

@@ -690,6 +690,8 @@ impl SqliteStore {
                      CHECK (in_app_notices_enabled IN (0, 1)),
                  desktop_notifications_enabled INTEGER NOT NULL DEFAULT 0
                      CHECK (desktop_notifications_enabled IN (0, 1)),
+                 sidebar_collapsed INTEGER NOT NULL DEFAULT 0
+                     CHECK (sidebar_collapsed IN (0, 1)),
                  restore_workspace_on_startup INTEGER NOT NULL DEFAULT 1
                      CHECK (restore_workspace_on_startup IN (0, 1)),
                  git_worktrees_enabled INTEGER NOT NULL DEFAULT 0
@@ -816,6 +818,16 @@ impl SqliteStore {
         if !app_state_columns.iter().any(|name| name == "theme") {
             connection.execute_batch(
                 "ALTER TABLE app_state ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark';",
+            )?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "sidebar_collapsed")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN sidebar_collapsed INTEGER NOT NULL DEFAULT 0
+                     CHECK (sidebar_collapsed IN (0, 1));",
             )?;
         }
         if !app_state_columns
@@ -1244,6 +1256,29 @@ impl SqliteStore {
             .as_deref()
             .map(LiveLayout::from_str)
             .unwrap_or(Ok(LiveLayout::SplitVertical))
+    }
+
+    /// Whether the sidebar was collapsed when the workspace was last used.
+    pub fn sidebar_collapsed(&self) -> Result<bool> {
+        let collapsed = self
+            .connection
+            .query_row(
+                "SELECT sidebar_collapsed FROM app_state WHERE id = 1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some_and(|value| value != 0);
+        Ok(collapsed)
+    }
+
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO app_state (id, sidebar_collapsed) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET sidebar_collapsed = excluded.sidebar_collapsed",
+            rusqlite::params![collapsed as i64],
+        )?;
+        Ok(())
     }
 
     pub fn set_live_layout(&mut self, layout: LiveLayout) -> Result<()> {
@@ -3472,6 +3507,28 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         assert_eq!(store.selected_session_id().unwrap(), Some(session_id));
         assert_eq!(store.selected_project_id().unwrap(), Some(project_id));
         assert_eq!(store.live_layout().unwrap(), LiveLayout::Grid6);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn sidebar_collapse_state_round_trips() {
+        let path =
+            std::env::temp_dir().join(format!("ucal-sidebar-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut store = SqliteStore::open(&path).unwrap();
+            assert!(!store.sidebar_collapsed().unwrap());
+            store.set_sidebar_collapsed(true).unwrap();
+            assert!(store.sidebar_collapsed().unwrap());
+            store.set_sidebar_collapsed(false).unwrap();
+            assert!(!store.sidebar_collapsed().unwrap());
+        }
+        // Existing stores migrate the column in with the default (expanded).
+        let mut store = SqliteStore::open(&path).unwrap();
+        assert!(!store.sidebar_collapsed().unwrap());
+        store.set_sidebar_collapsed(true).unwrap();
+        assert!(store.sidebar_collapsed().unwrap());
         drop(store);
         std::fs::remove_file(path).unwrap();
     }

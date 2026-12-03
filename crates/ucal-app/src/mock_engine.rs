@@ -181,6 +181,7 @@ impl MockEngine {
 impl Engine for MockEngine {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            sidebar_collapsed: false,
             projects: self.projects.clone(),
             agents: self.agents.clone(),
             sessions: self.sessions.clone(),

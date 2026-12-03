@@ -6,6 +6,7 @@
 mod actions;
 mod app;
 mod cards;
+mod chrome;
 mod collections;
 mod engine;
 mod live_engine;
@@ -81,6 +82,21 @@ impl eframe::App for UcalApp {
         ctx.layer_painter(egui::LayerId::background())
             .rect_filled(ctx.content_rect(), 0, BG());
 
+        // The rail is added first, so it owns the full window height and the
+        // title bar starts just after it.
+        let rail_width = if self.state.sidebar_collapsed {
+            70.0
+        } else {
+            246.0
+        };
+        egui::SidePanel::left("ucal-rail")
+            .exact_width(rail_width)
+            .resizable(false)
+            .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
+            .show(ctx, |ui| {
+                rail::sidebar(&mut self.state, ui, &mut actions);
+            });
+
         egui::TopBottomPanel::top("ucal-top")
             .exact_height(60.0)
             .frame(Frame::new().fill(TOP()))
@@ -91,24 +107,6 @@ impl eframe::App for UcalApp {
                     ui.max_rect().bottom() - 0.5,
                     Stroke::new(1.0_f32, LINE()),
                 );
-            });
-
-        let rail_width = if self.state.sidebar_collapsed {
-            70.0
-        } else {
-            246.0
-        };
-        egui::SidePanel::left("ucal-rail")
-            .exact_width(rail_width)
-            .resizable(false)
-            .frame(Frame::new().fill(BG()).inner_margin(Margin {
-                left: 10,
-                right: 0,
-                top: 10,
-                bottom: 10,
-            }))
-            .show(ctx, |ui| {
-                rail::sidebar(&mut self.state, ui, &mut actions);
             });
 
         egui::CentralPanel::default()
@@ -181,6 +179,7 @@ impl eframe::App for UcalApp {
             self.state.apply(action);
         }
         modals::toast(&self.state, ctx);
+        chrome::resize_edges(ctx);
     }
 }
 
@@ -199,7 +198,11 @@ fn page_area(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     let height = ui.available_height();
+    let ctx = ui.ctx().clone();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    // The whole bar is the title bar: drag it to move the window, double-click
+    // it to maximise. Registered first so the widgets below win the hit test.
+    chrome::title_drag(ui, "ucal-title-drag", rect, &ctx);
     let mut content = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(Vec2::new(22.0, 0.0)))
@@ -207,18 +210,6 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     );
     let ui = &mut content;
 
-    if button(ui, "☰", BtnKind::Icon).clicked() {
-        actions.push(Action::ToggleSidebar);
-    }
-    ui.add_space(19.0);
-    logo(ui, 29.0);
-    ui.add_space(10.0);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        text(ui, "ucal", black(15.0), TEXT());
-        text(ui, "UNIVERSAL CLI AGENT LAUNCHER", mono(9.0), DIM());
-    });
-    ui.add_space(27.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         text(ui, "Workspace", sans(12.0), MUTED());
@@ -228,6 +219,9 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 9.0;
+        // Window controls sit in the very corner, then the workspace chrome.
+        chrome::window_buttons(ui, &ctx);
+        ui.add_space(6.0);
         avatar(ui, "D");
         if button(ui, "♧", BtnKind::Icon).clicked() {
             actions.push(Action::Notifications);
@@ -236,26 +230,6 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             actions.push(Action::QuickSwitch);
         }
     });
-}
-
-fn logo(ui: &mut Ui, size: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        cr(9),
-        eframe::egui::Color32::from_rgb(0xbf, 0xf4, 0xd5),
-    );
-    let galley = ui.painter().layout_no_wrap(
-        "u".to_owned(),
-        black(size * 0.66),
-        eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
-    );
-    let position = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(
-        position,
-        galley,
-        eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
-    );
 }
 
 fn avatar(ui: &mut Ui, initial: &str) {
@@ -323,7 +297,10 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([900.0, 600.0])
-            .with_title("UCAL — Universal CLI Agent Launcher"),
+            .with_title("UCAL — Universal CLI Agent Launcher")
+            // The frame is ours: custom title bar, window buttons and resize
+            // edges (see `chrome`).
+            .with_decorations(false),
         ..Default::default()
     };
     // `UCAL_ENGINE=live` starts real PTY sessions against the local store;

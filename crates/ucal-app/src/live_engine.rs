@@ -877,6 +877,7 @@ impl Drop for LiveEngine {
 impl Engine for LiveEngine {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            sidebar_collapsed: self.store.sidebar_collapsed().unwrap_or(false),
             projects: self.projects.clone(),
             agents: self.agents.clone(),
             sessions: self
@@ -909,6 +910,11 @@ impl Engine for LiveEngine {
             if self.store.selected_session_id().ok().flatten() != Some(row) {
                 self.store.select_session(row).ok();
             }
+        }
+        if self.store.sidebar_collapsed().ok() != Some(view.sidebar_collapsed) {
+            self.store
+                .set_sidebar_collapsed(view.sidebar_collapsed)
+                .ok();
         }
         // A maximised tile is view-only state the schema has no column for; it
         // survives navigation in this run and is documented as a gap.
@@ -2214,6 +2220,22 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_collapse_survives_a_restart() {
+        let dir = temp_dir("sidebar");
+        {
+            let mut engine = engine_at(&dir);
+            engine.save_view(&ViewState {
+                layout: "split_vertical".into(),
+                selected_session: String::new(),
+                maximized_session: None,
+                sidebar_collapsed: true,
+            });
+        }
+        let engine = engine_at(&dir);
+        assert!(engine.snapshot().sidebar_collapsed);
+    }
+
+    #[test]
     fn layout_and_selection_survive_a_restart() {
         let dir = temp_dir("layout");
         let selected = {
@@ -2231,6 +2253,7 @@ mod tests {
                 layout: "grid4".into(),
                 selected_session: id.clone(),
                 maximized_session: None,
+                sidebar_collapsed: false,
             });
             engine.session_row_id(id).expect("stored row")
         };

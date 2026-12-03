@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Custom window chrome: the native title bar is gone; the app draws its own
+  header with drag-to-move, double-click to maximise, and minimise / maximise /
+  close buttons. Invisible resize strips cover the window edges and corners,
+  and are skipped while maximised.
+- The sidebar is now full height and starts the header: the brand row sits in
+  the rail, and a chevron button collapses it to an icon-only strip. The
+  collapsed state is persisted in the workspace store and restored on the next
+  start.
+
 ## 0.3.0 — 2026-12-02
 
 The port from the browser prototype to the native egui app, driven through the

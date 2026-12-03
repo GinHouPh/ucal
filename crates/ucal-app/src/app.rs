@@ -272,7 +272,7 @@ impl AppState {
         let snapshot = engine.snapshot();
         Self {
             page: Page::Overview,
-            sidebar_collapsed: false,
+            sidebar_collapsed: snapshot.sidebar_collapsed,
             status_filter: "all".into(),
             project_filter: "all".into(),
             query: String::new(),
@@ -571,6 +571,7 @@ impl AppState {
             layout: self.layout_mode.key().to_string(),
             selected_session: self.selected_session.clone(),
             maximized_session: self.maximized_session.clone(),
+            sidebar_collapsed: self.sidebar_collapsed,
         };
         if view != self.saved_view {
             self.engine.save_view(&view);
@@ -751,6 +752,28 @@ args = []
         }
         let restored = live_app_at(&dir);
         assert_eq!(restored.layout_mode, LayoutMode::Grid6);
+    }
+
+    #[test]
+    fn the_collapsed_sidebar_comes_back_from_the_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-app-sidebar-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let mut app = live_app_at(&dir);
+            assert!(!app.sidebar_collapsed);
+            app.apply(Action::ToggleSidebar);
+            assert!(app.sidebar_collapsed);
+            app.tick();
+        }
+        let restored = live_app_at(&dir);
+        assert!(restored.sidebar_collapsed);
     }
 
     #[test]

@@ -407,6 +407,8 @@ pub struct ViewState {
     pub layout: String,
     pub selected_session: String,
     pub maximized_session: Option<String>,
+    /// Whether the sidebar was collapsed.
+    pub sidebar_collapsed: bool,
 }
 
 /// Immutable projection of engine state for one frame.
@@ -414,6 +416,8 @@ pub struct ViewState {
 pub struct Snapshot {
     pub projects: Vec<Project>,
     pub agents: Vec<Agent>,
+    /// Whether the sidebar starts collapsed.
+    pub sidebar_collapsed: bool,
     pub sessions: Vec<Session>,
     pub activities: Vec<Activity>,
     pub profiles: Vec<Profile>,
