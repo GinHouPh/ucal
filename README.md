@@ -39,8 +39,9 @@ exist: there is no collector and terminal content is never captured.
 
 - **Window chrome**: a custom header replaces the native title bar — drag to
   move, double-click to maximise, and the usual minimise / maximise / close
-  buttons — with invisible resize strips on every edge and corner. The
-  full-height sidebar collapses to an icon strip and remembers the choice.
+  buttons — with invisible resize strips on every edge and corner. The compact
+  header carries a chevron that folds the full-height sidebar to an icon
+  strip, and the choice is remembered.
 - **Sessions**: launch, quick launch, stop/restart (with confirmations),
   broadcast to selected sessions, per-session status (`running`, `idle`,
   `needs input`, `exited`, `interrupted`), and restore after a restart — killed

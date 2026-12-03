@@ -9,9 +9,9 @@
   close buttons. Invisible resize strips cover the window edges and corners,
   and are skipped while maximised.
 - The sidebar is now full height and starts the header: the brand row sits in
-  the rail, and a chevron button collapses it to an icon-only strip. The
-  collapsed state is persisted in the workspace store and restored on the next
-  start.
+  the rail, and a chevron in the compact 40px header collapses it to an
+  icon-only strip. The collapsed state is persisted in the workspace store and
+  restored on the next start.
 
 ## 0.3.0 — 2026-12-02
 

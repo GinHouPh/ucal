@@ -98,7 +98,7 @@ impl eframe::App for UcalApp {
             });
 
         egui::TopBottomPanel::top("ucal-top")
-            .exact_height(60.0)
+            .exact_height(40.0)
             .frame(Frame::new().fill(TOP()))
             .show(ctx, |ui| {
                 top_bar(&mut self.state, ui, &mut actions);
@@ -212,6 +212,16 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
+        // The sidebar folds from the header, where it is easy to find.
+        if button(
+            ui,
+            if app.sidebar_collapsed { "»" } else { "«" },
+            BtnKind::Icon,
+        )
+        .clicked()
+        {
+            actions.push(Action::ToggleSidebar);
+        }
         text(ui, "Workspace", sans(12.0), MUTED());
         text(ui, "/", sans(12.0), DIM());
         text(ui, app.page.breadcrumb(), bold(12.0), TEXT());

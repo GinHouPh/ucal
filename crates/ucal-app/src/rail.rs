@@ -21,7 +21,7 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             ui.set_min_height(height);
             ui.spacing_mut().item_spacing.y = 1.0;
 
-            brand(ui, collapsed, actions);
+            brand(ui, collapsed);
             if !collapsed {
                 nav_label(ui, "Workspace", None);
             }
@@ -137,11 +137,11 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         });
 }
 
-fn brand(ui: &mut Ui, collapsed: bool, actions: &mut Vec<Action>) {
+fn brand(ui: &mut Ui, collapsed: bool) {
     let ctx = ui.ctx().clone();
     let width = ui.available_width();
-    // One title-bar-height row, so the rail top and the top bar line up.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 60.0), Sense::hover());
+    // One header-height row, so the rail top and the top bar line up.
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 40.0), Sense::hover());
     chrome::title_drag(ui, "ucal-rail-drag", rect, &ctx);
     let size = 27.0;
     let logo_rect = if collapsed {
@@ -179,34 +179,8 @@ fn brand(ui: &mut Ui, collapsed: bool, actions: &mut Vec<Action>) {
             brand,
             TEXT(),
         );
-        // The collapse control lives in the rail, where the sidebar it folds is.
-        let slot = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 30.0, rect.center().y - 13.0),
-            Vec2::new(24.0, 26.0),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(slot)
-                .layout(Layout::top_down(Align::Center)),
-        );
-        if button(&mut child, "«", crate::widgets::BtnKind::Icon).clicked() {
-            actions.push(crate::actions::Action::ToggleSidebar);
-        }
-    } else {
-        let slot = egui::Rect::from_min_size(
-            egui::pos2(rect.center().x - 12.0, rect.bottom() + 4.0),
-            Vec2::new(24.0, 24.0),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(slot)
-                .layout(Layout::top_down(Align::Center)),
-        );
-        if button(&mut child, "»", crate::widgets::BtnKind::Icon).clicked() {
-            actions.push(crate::actions::Action::ToggleSidebar);
-        }
     }
-    ui.add_space(6.0);
+    ui.add_space(4.0);
 }
 
 fn nav_label(ui: &mut Ui, label: &str, action: Option<&str>) -> Option<bool> {
