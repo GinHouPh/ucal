@@ -18,10 +18,11 @@
   agents and profiles, a theme toggle and activity export. Arrow keys move
   the selection, Enter runs it, Esc closes; the old click-only quick-switch
   grid is gone.
-- Profiles can now be bound to an agent from the UI: the create and edit
-  dialogs have an agent selector, the binding is validated against the
-  registry (an unknown agent is refused by name), it persists in the store
-  and it is what the palette's profile entries launch.
+- Profiles can now be bound to an agent and a workspace from the UI: the
+  create and edit dialogs have an agent selector and a project-override
+  selector (or decide-at-launch). The agent binding is validated against the
+  registry (an unknown agent is refused by name); both persist in the store,
+  cross the profile projection, and drive the palette's profile entries.
 
 ### Fixed
 

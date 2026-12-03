@@ -122,6 +122,8 @@ pub enum Modal {
         name: String,
         description: String,
         agent: String,
+        /// Selected workspace path, or "" for decide-at-launch.
+        project: String,
         worktree: bool,
         readonly: bool,
     },
@@ -160,6 +162,8 @@ pub enum Modal {
         name: String,
         description: String,
         agent: String,
+        /// Selected workspace path, or "" for decide-at-launch.
+        project: String,
         worktree: bool,
         readonly: bool,
         /// Draft name for a variable that is not declared yet.

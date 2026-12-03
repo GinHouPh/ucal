@@ -484,6 +484,7 @@ impl Engine for MockEngine {
                 name,
                 description,
                 agent,
+                project,
                 worktree,
                 readonly,
             } => {
@@ -503,7 +504,7 @@ impl Engine for MockEngine {
                 self.profiles.push(Profile {
                     agent_missing: false,
                     agent,
-                    project_override: None,
+                    project_override: project,
                     variables: Vec::new(),
                     id,
                     name: name.trim().into(),
@@ -523,6 +524,7 @@ impl Engine for MockEngine {
                 name,
                 description,
                 agent,
+                project,
                 worktree,
                 readonly,
             } => {
@@ -530,6 +532,7 @@ impl Engine for MockEngine {
                     profile.name = name;
                     profile.desc = description;
                     profile.agent = agent;
+                    profile.project_override = project;
                     profile.worktree = worktree;
                     profile.readonly = readonly;
                 }

@@ -1554,6 +1554,7 @@ impl Engine for LiveEngine {
                 name,
                 description,
                 agent,
+                project,
                 worktree,
                 readonly,
             } => {
@@ -1569,7 +1570,7 @@ impl Engine for LiveEngine {
                     readonly,
                     agent_id: agent.trim().to_string(),
                     extra_args: Vec::new(),
-                    project_path: self.projects.first().map(|project| project.path.clone()),
+                    project_path: project,
                     environment_variables: Vec::new(),
                 };
                 match validate_profile_definition(&definition)
@@ -1587,6 +1588,7 @@ impl Engine for LiveEngine {
                 name,
                 description,
                 agent,
+                project,
                 worktree,
                 readonly,
             } => {
@@ -1607,6 +1609,7 @@ impl Engine for LiveEngine {
                 definition.name = name.trim().to_string();
                 definition.description = description.trim().to_string();
                 definition.agent_id = agent.trim().to_string();
+                definition.project_path = project;
                 match validate_profile_definition(&definition)
                     .and_then(|definition| self.store.update_profile(row, &definition))
                 {
@@ -2422,6 +2425,7 @@ mod tests {
         let mut engine = engine_at(&dir);
         assert!(engine.snapshot().profiles.is_empty());
         let add_events = engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Review".into(),
             description: "Read-only review pass".into(),
             agent: "shell".into(),
@@ -2439,6 +2443,7 @@ mod tests {
         let id = profiles[0].id.clone();
 
         engine.dispatch(Command::UpdateProfile {
+            project: None,
             id: id.clone(),
             name: "Review v2".into(),
             description: "Second pass".into(),
@@ -2453,6 +2458,7 @@ mod tests {
 
         // Pointing the profile at an unknown agent is refused by name.
         let events = engine.dispatch(Command::UpdateProfile {
+            project: None,
             id: id.clone(),
             name: "Review v3".into(),
             description: String::new(),
@@ -2463,6 +2469,34 @@ mod tests {
         assert!(matches!(events.as_slice(), [EngineEvent::Error(_)]));
         assert_eq!(engine.snapshot().profiles[0].agent, "shell");
 
+        // Give the profile a workspace override and check it survives a reopen.
+        let override_path = engine.snapshot().projects[0].path.clone();
+        engine.dispatch(Command::UpdateProfile {
+            id: id.clone(),
+            name: "Review v2".into(),
+            description: "Second pass".into(),
+            agent: "shell".into(),
+            project: Some(override_path.clone()),
+            worktree: false,
+            readonly: false,
+        });
+        // The store canonicalises paths, so compare the tail.
+        let stored = engine.snapshot().profiles[0]
+            .project_override
+            .clone()
+            .unwrap_or_default();
+        let norm = |value: &str| {
+            value
+                .trim_start_matches([std::path::MAIN_SEPARATOR, '?'])
+                .replace(std::path::MAIN_SEPARATOR, "/")
+                .to_lowercase()
+        };
+        assert_eq!(
+            norm(&stored),
+            norm(&override_path),
+            "override {stored:?} vs {override_path:?}"
+        );
+
         let events = engine.dispatch(Command::UseProfile { id });
         assert!(matches!(events.as_slice(), [EngineEvent::Toast(_)]));
 
@@ -2470,6 +2504,10 @@ mod tests {
         let reopened = engine_at(&dir);
         assert_eq!(reopened.snapshot().profiles[0].name, "Review v2");
         assert_eq!(reopened.snapshot().profiles[0].agent, "shell");
+        assert_eq!(
+            reopened.snapshot().profiles[0].project_override.as_deref(),
+            Some(stored.as_str())
+        );
         assert!(reopened.store.selected_profile_id().unwrap().is_some());
     }
 
@@ -2512,6 +2550,7 @@ mod tests {
         let dir = temp_dir("profile-args");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Echo profile".into(),
             description: String::new(),
             agent: "shell".into(),
@@ -2553,6 +2592,7 @@ mod tests {
         let dir = temp_dir("rename-agent");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Review".into(),
             description: String::new(),
             agent: "shell".into(),
@@ -2739,6 +2779,7 @@ mod tests {
         let keychain = std::sync::Arc::new(MemoryKeychain::default());
         let mut engine = engine_at(&dir).with_keychain(keychain.clone());
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Secret editor".into(),
             description: String::new(),
             agent: "shell".into(),
@@ -2879,6 +2920,7 @@ mod tests {
         let dir = temp_dir("profile-secret");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Secret profile".into(),
             description: String::new(),
             agent: "shell".into(),
@@ -2955,6 +2997,7 @@ mod tests {
         let dir = temp_dir("profile-worktree");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Isolated".into(),
             description: String::new(),
             agent: "shell".into(),
@@ -2995,6 +3038,7 @@ mod tests {
         let dir = temp_dir("profile-selected");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Chosen".into(),
             description: String::new(),
             worktree: false,
@@ -3259,6 +3303,7 @@ mod tests {
         let dir = temp_dir("profile-missing-agent");
         let mut engine = engine_at(&dir);
         engine.dispatch(Command::AddProfile {
+            project: None,
             name: "Orphan".into(),
             description: String::new(),
             worktree: false,

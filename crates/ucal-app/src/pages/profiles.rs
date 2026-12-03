@@ -17,6 +17,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     .first()
                     .map(|agent| agent.id.clone())
                     .unwrap_or_default(),
+                project: app
+                    .projects()
+                    .first()
+                    .map(|p| p.path.clone())
+                    .unwrap_or_default(),
                 worktree: false,
                 readonly: false,
             }));

@@ -114,6 +114,11 @@ pub fn palette_entries(app: &AppState) -> Vec<PaletteEntry> {
                 .first()
                 .map(|agent| agent.id.clone())
                 .unwrap_or_default(),
+            project: app
+                .projects()
+                .first()
+                .map(|p| p.path.clone())
+                .unwrap_or_default(),
             worktree: false,
             readonly: false,
         }),
@@ -176,6 +181,26 @@ fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
 fn full_input(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str) {
     let width = ui.available_width();
     input(ui, id, buffer, hint, width);
+}
+
+/// The workspace a profile always opens in, or decide-at-launch.
+fn project_select(app: &AppState, ui: &mut Ui, project: &mut String, id: &str) {
+    field(ui, "Project override", |ui| {
+        let mut options: Vec<(String, String)> =
+            vec![("".to_string(), "Decide at launch".to_string())];
+        options.extend(app.projects().iter().map(|candidate| {
+            (
+                candidate.path.clone(),
+                format!("{} \u{b7} {}", candidate.name, candidate.path),
+            )
+        }));
+        if !options.iter().any(|(value, _)| value == project) {
+            *project = String::new();
+        }
+        if let Some(value) = full_select(ui, id, project, &options) {
+            *project = value;
+        }
+    });
 }
 
 /// The agent a profile launches, chosen from the launchable registry.
@@ -264,6 +289,7 @@ pub fn body(
             name,
             description,
             agent,
+            project,
             worktree,
             readonly,
         } => {
@@ -279,6 +305,7 @@ pub fn body(
                 )
             });
             agent_select(app, ui, agent, "m-profile-agent");
+            project_select(app, ui, project, "m-profile-project");
             field(ui, "Working directory strategy", |ui| {
                 let options = [
                     ("false".to_string(), "Use project directory".to_string()),
@@ -473,6 +500,7 @@ pub fn body(
             name,
             description,
             agent,
+            project,
             worktree,
             readonly,
             new_variable,
@@ -485,6 +513,7 @@ pub fn body(
                 full_input(ui, "m-edit-profile-desc", description, "")
             });
             agent_select(app, ui, agent, "m-edit-profile-agent");
+            project_select(app, ui, project, "m-edit-profile-project");
             field(ui, "Git worktree", |ui| {
                 let options = [
                     ("false".to_string(), "Disabled".to_string()),
@@ -786,6 +815,36 @@ mod palette_tests {
             .map(|candidate| candidate.id.clone())
             .unwrap();
         assert_eq!(*profile, expected);
+    }
+
+    #[test]
+    fn a_profile_override_steers_its_palette_entry_at_that_project() {
+        let mut app = AppState::default();
+        let project = app.projects()[0].id.clone();
+        let path = app.projects()[0].path.clone();
+        let profile = app.profiles()[0].id.clone();
+        app.dispatch(crate::engine::Command::UpdateProfile {
+            id: profile.clone(),
+            name: app.profiles()[0].name.clone(),
+            description: app.profiles()[0].desc.clone(),
+            agent: app.profiles()[0].agent.clone(),
+            project: Some(path),
+            worktree: false,
+            readonly: false,
+        });
+        let entries = palette_entries(&app);
+        let entry = entries
+            .iter()
+            .find(|entry| entry.hint == "Profile" && entry.label.contains("Default"))
+            .expect("an entry for the overridden profile");
+        app.apply(entry.action.clone());
+        let Some(Modal::Launch {
+            project: target, ..
+        }) = &app.modal
+        else {
+            panic!("expected the launch modal");
+        };
+        assert_eq!(*target, project);
     }
 
     #[test]

@@ -652,6 +652,8 @@ pub enum Command {
         name: String,
         description: String,
         agent: String,
+        /// Workspace path the profile always opens in; `None` decides at launch.
+        project: Option<String>,
         worktree: bool,
         readonly: bool,
     },
@@ -660,6 +662,8 @@ pub enum Command {
         name: String,
         description: String,
         agent: String,
+        /// Workspace path the profile always opens in; `None` decides at launch.
+        project: Option<String>,
         worktree: bool,
         readonly: bool,
     },

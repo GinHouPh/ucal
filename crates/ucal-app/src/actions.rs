@@ -200,6 +200,7 @@ impl AppState {
                         name: profile.name,
                         description: profile.desc,
                         agent: profile.agent.clone(),
+                        project: profile.project_override.clone().unwrap_or_default(),
                         worktree: profile.worktree,
                         readonly: profile.readonly,
                         new_variable: String::new(),
@@ -358,6 +359,7 @@ impl AppState {
                 name,
                 description,
                 agent,
+                project,
                 worktree,
                 readonly,
             } => {
@@ -365,6 +367,7 @@ impl AppState {
                     name,
                     description,
                     agent,
+                    project: (!project.is_empty()).then_some(project),
                     worktree,
                     readonly,
                 });
@@ -407,6 +410,7 @@ impl AppState {
                 name,
                 description,
                 agent,
+                project,
                 worktree,
                 readonly,
                 // Secrets are saved one at a time from their own row, so the
@@ -418,6 +422,7 @@ impl AppState {
                     name,
                     description,
                     agent,
+                    project: (!project.is_empty()).then_some(project),
                     worktree,
                     readonly,
                 });
