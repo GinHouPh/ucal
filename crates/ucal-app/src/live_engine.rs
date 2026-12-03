@@ -65,6 +65,9 @@ pub struct LiveEngine {
     /// matches it, recomputed when the query changes or a transcript lands.
     session_search: String,
     transcript_hits: std::collections::HashSet<i64>,
+    /// Token usage the agents exposed, re-read at most every 60 seconds.
+    usage: Vec<ucal_core::UsageEntry>,
+    usage_read_at: Option<std::time::Instant>,
     restore: Restore,
     /// Versions reported by `version_check`, keyed by agent id.
     versions: HashMap<String, String>,
@@ -144,6 +147,8 @@ impl LiveEngine {
             history: Vec::new(),
             session_search: String::new(),
             transcript_hits: std::collections::HashSet::new(),
+            usage: Vec::new(),
+            usage_read_at: None,
             restore: Restore::default(),
             versions: HashMap::new(),
             pending_checks: Vec::new(),
@@ -310,6 +315,25 @@ impl LiveEngine {
     }
 
     /// Recomputes which stored sessions match the transcript search.
+    /// Re-reads the usage the agents exposed, at most once a minute: the
+    /// files are the agents' own, and parsing them every frame would be waste.
+    fn refresh_usage(&mut self) {
+        let expired = self
+            .usage_read_at
+            .is_none_or(|read_at| read_at.elapsed().as_secs() >= 60);
+        if !expired {
+            return;
+        }
+        self.usage_read_at = Some(std::time::Instant::now());
+        let home = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .map(std::path::PathBuf::from)
+            .ok();
+        if let Some(home) = home {
+            self.usage = ucal_core::collect_agent_usage(&home);
+        }
+    }
+
     fn refresh_transcript_hits(&mut self) {
         self.transcript_hits = if self.session_search.is_empty() {
             std::collections::HashSet::new()
@@ -1144,6 +1168,19 @@ impl Engine for LiveEngine {
                 }))
                 .collect(),
             activities: self.activities.clone(),
+            usage: self
+                .usage
+                .iter()
+                .map(|entry| crate::engine::UsageRow {
+                    agent: entry.agent.clone(),
+                    day: entry.day.clone(),
+                    input_tokens: entry.input_tokens,
+                    output_tokens: entry.output_tokens,
+                    cache_read_tokens: entry.cache_read_tokens,
+                    cache_write_tokens: entry.cache_write_tokens,
+                    cost: entry.cost,
+                })
+                .collect(),
             profiles: self.profiles.clone(),
             settings: self.settings.clone(),
             terminals: self.terminals.clone(),
@@ -1187,6 +1224,7 @@ impl Engine for LiveEngine {
     }
 
     fn tick(&mut self) -> Vec<EngineEvent> {
+        self.refresh_usage();
         if self.last_tick.elapsed() < TICK_INTERVAL {
             return Vec::new();
         }

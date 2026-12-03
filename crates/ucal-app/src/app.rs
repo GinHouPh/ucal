@@ -444,6 +444,40 @@ impl AppState {
     }
 
     /// `renderSessions` filtering: status + project + case-insensitive text.
+    /// The usage rows of the last `days` days, aggregated per agent.
+    pub fn usage_last_days(&self, days: u32) -> Vec<crate::engine::UsageRow> {
+        let cutoff = today_minus(days);
+        let mut per_agent: Vec<crate::engine::UsageRow> = Vec::new();
+        for row in &self.snapshot.usage {
+            if row.day < cutoff {
+                continue;
+            }
+            if !per_agent.iter().any(|slot| slot.agent == row.agent) {
+                per_agent.push(crate::engine::UsageRow {
+                    agent: row.agent.clone(),
+                    day: String::new(),
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    cost: None,
+                });
+            }
+            let slot = per_agent
+                .iter_mut()
+                .find(|slot| slot.agent == row.agent)
+                .expect("just pushed");
+            slot.input_tokens += row.input_tokens;
+            slot.output_tokens += row.output_tokens;
+            slot.cache_read_tokens += row.cache_read_tokens;
+            slot.cache_write_tokens += row.cache_write_tokens;
+            if let Some(cost) = row.cost {
+                slot.cost = Some(slot.cost.unwrap_or(0.0) + cost);
+            }
+        }
+        per_agent
+    }
+
     pub fn filtered_sessions(&self) -> Vec<&Session> {
         self.snapshot
             .filter_sessions(&self.status_filter, &self.project_filter, &self.query)
@@ -637,6 +671,59 @@ impl AppState {
             message: message.into(),
             shown_at: Instant::now(),
         });
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    use crate::engine::UsageRow;
+
+    #[test]
+    fn usage_aggregates_per_agent_within_the_window() {
+        let mut app = AppState::default();
+        app.snapshot.usage = vec![
+            UsageRow {
+                agent: "claude".into(),
+                day: today_minus(0),
+                input_tokens: 100,
+                output_tokens: 50,
+                cache_read_tokens: 10,
+                cache_write_tokens: 5,
+                cost: Some(0.5),
+            },
+            UsageRow {
+                agent: "claude".into(),
+                day: today_minus(3),
+                input_tokens: 200,
+                output_tokens: 60,
+                cache_read_tokens: 20,
+                cache_write_tokens: 6,
+                cost: Some(0.25),
+            },
+            UsageRow {
+                agent: "codex".into(),
+                day: today_minus(9),
+                input_tokens: 10,
+                output_tokens: 5,
+                cache_read_tokens: 1,
+                cache_write_tokens: 1,
+                cost: None,
+            },
+        ];
+        let rows = app.usage_last_days(7);
+        // Codex's only row is 9 days old, outside the window.
+        assert_eq!(rows.len(), 1);
+        let claude = rows.iter().find(|row| row.agent == "claude").unwrap();
+        assert_eq!(claude.input_tokens, 300);
+        assert_eq!(claude.output_tokens, 110);
+        assert_eq!(claude.cost, Some(0.75));
+        // Rows outside the window drop out: the 3-day-old claude row and all
+        // of codex (9 days old) fall away with a 2-day window.
+        let rows = app.usage_last_days(2);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].agent, "claude");
+        assert_eq!(rows[0].input_tokens, 100);
     }
 }
 
@@ -843,4 +930,26 @@ args = []
             .unwrap_or_default();
         assert!(message.contains("Telemetry is not available"), "{message}");
     }
+}
+
+/// `days` days before today as `YYYY-MM-DD` (UTC), for usage windows.
+fn today_minus(days: u32) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() as i64)
+        .unwrap_or_default();
+    let shifted = now - (i64::from(days) * 24 * 60 * 60);
+    let days_part = shifted / 86_400;
+    // Civil-from-days (Howard Hinnant's algorithm), UTC.
+    let z = days_part + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 1_461_600) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
 }

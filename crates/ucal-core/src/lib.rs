@@ -193,6 +193,154 @@ pub fn render_team_config(
     Ok(text)
 }
 
+/// One agent-day of token usage, as the agent itself exposed it. Costs appear
+/// only when the agent's own records carry them; UCAL never prices tokens it
+/// did not see a price for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageEntry {
+    /// Which adapter the numbers came from, e.g. `claude`.
+    pub agent: String,
+    /// UTC day the usage happened, as `YYYY-MM-DD`.
+    pub day: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost: Option<f64>,
+}
+
+/// Reads the usage that Claude Code exposes in its own session logs under
+/// `<projects_dir>/**\/*.jsonl`. One API call spans several JSONL lines (one
+/// per content block) sharing `requestId` and `message.id` with a growing
+/// `output_tokens`, so lines are deduplicated by that pair keeping the largest
+/// final count; per-line counting over-counts by more than 2x.
+/// One deduplicated API call: (input, output, cache read, cache write,
+/// exposed cost, UTC day).
+type Call = (u64, u64, u64, u64, Option<f64>, String);
+
+pub fn collect_claude_usage(projects_dir: &std::path::Path) -> Vec<UsageEntry> {
+    let mut calls: std::collections::HashMap<(String, String), Call> =
+        std::collections::HashMap::new();
+    let Ok(entries) = std::fs::read_dir(projects_dir) else {
+        return Vec::new();
+    };
+    for project in entries.flatten() {
+        let Ok(project) = std::fs::read_dir(project.path()) else {
+            continue;
+        };
+        for file in project.flatten() {
+            let path = file.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension != "jsonl")
+            {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in text.lines() {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                if value.get("type").and_then(|kind| kind.as_str()) != Some("assistant") {
+                    continue;
+                }
+                let message = value.get("message").cloned().unwrap_or_default();
+                let model = message.get("model").and_then(|model| model.as_str());
+                if model == Some("<synthetic>") {
+                    continue;
+                }
+                let Some(usage) = message.get("usage") else {
+                    continue;
+                };
+                let tokens = |field: &str| {
+                    usage
+                        .get(field)
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0)
+                };
+                let key = (
+                    value
+                        .get("requestId")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    message
+                        .get("id")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_else(|| {
+                            value
+                                .get("uuid")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or_default()
+                        })
+                        .to_string(),
+                );
+                let day = value
+                    .get("timestamp")
+                    .and_then(|value| value.as_str())
+                    .and_then(|stamp| stamp.get(..10))
+                    .unwrap_or_default()
+                    .to_string();
+                let cost = value.get("costUSD").and_then(|value| value.as_f64());
+                let sample = (
+                    tokens("input_tokens"),
+                    tokens("output_tokens"),
+                    tokens("cache_read_input_tokens"),
+                    tokens("cache_creation_input_tokens"),
+                    cost,
+                    day,
+                );
+                // Keep the line with the largest final output count.
+                let entry = calls.entry(key).or_insert(sample.clone());
+                if sample.1 > entry.1 {
+                    *entry = sample;
+                }
+            }
+        }
+    }
+    let mut days: std::collections::HashMap<String, (u64, u64, u64, u64, Option<f64>)> =
+        std::collections::HashMap::new();
+    for (_, (input, output, cache_read, cache_write, cost, day)) in calls {
+        if day.is_empty() {
+            continue;
+        }
+        let entry = days.entry(day).or_insert((0, 0, 0, 0, None));
+        entry.0 += input;
+        entry.1 += output;
+        entry.2 += cache_read;
+        entry.3 += cache_write;
+        if let Some(cost) = cost {
+            entry.4 = Some(entry.4.unwrap_or(0.0) + cost);
+        }
+    }
+    let mut entries: Vec<UsageEntry> = days
+        .into_iter()
+        .map(
+            |(day, (input, output, cache_read, cache_write, cost))| UsageEntry {
+                agent: "claude".to_string(),
+                day,
+                input_tokens: input,
+                output_tokens: output,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: cache_write,
+                cost,
+            },
+        )
+        .collect();
+    entries.sort_by(|left, right| right.day.cmp(&left.day));
+    entries
+}
+
+/// Reads usage from every adapter the machine has data for, starting at the
+/// user's home directory.
+pub fn collect_agent_usage(home: &std::path::Path) -> Vec<UsageEntry> {
+    let mut entries = collect_claude_usage(&home.join(".claude").join("projects"));
+    entries.sort_by(|left, right| right.day.cmp(&left.day));
+    entries
+}
+
 /// The parsed contents of a shareable team config: agents keyed by id and
 /// profiles keyed by name.
 pub type TeamConfig = (Vec<(String, AgentDefinition)>, Vec<(String, TeamProfile)>);
@@ -3668,6 +3816,58 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         assert_eq!(store.live_layout().unwrap(), LiveLayout::Grid6);
         drop(store);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn claude_usage_is_deduplicated_per_api_call() {
+        let dir = std::env::temp_dir().join(format!("ucal-usage-{}", std::process::id()));
+        let project = dir.join("D--projects-ucal");
+        std::fs::create_dir_all(&project).unwrap();
+        // One API call spanning two lines (same requestId + message.id, the
+        // second line carries the final, larger output count), plus a second
+        // call on another day, a synthetic model, and a user line.
+        let line = |request: &str, message_id: &str, output: u64, day: &str, cost: Option<f64>| {
+            let cost_field = cost
+                .map(|value| format!(r#""costUSD": {value},"#))
+                .unwrap_or_default();
+            format!(
+                r#"{{"type":"assistant","requestId":"{request}","timestamp":"{day}T10:00:00.000Z",{cost_field}"message":{{"id":"{message_id}","model":"claude-opus-5","usage":{{"input_tokens":10,"output_tokens":{output},"cache_read_input_tokens":100,"cache_creation_input_tokens":50}}}}}}"#
+            )
+        };
+        std::fs::write(
+            project.join("session-1.jsonl"),
+            format!(
+                "{}
+{}
+{}
+{}
+{}
+",
+                line("req_1", "msg_1", 10, "2026-12-04", None),
+                line("req_1", "msg_1", 25, "2026-12-04", Some(0.5)),
+                line("req_2", "msg_2", 100, "2026-12-03", None),
+                r#"{"type":"user","timestamp":"2026-12-03T09:00:00.000Z","message":{}}"#,
+                r#"{"type":"assistant","requestId":"req_3","timestamp":"2026-12-03T09:00:00.000Z","message":{"id":"msg_3","model":"<synthetic>","usage":{"input_tokens":999,"output_tokens":999}}}"#
+            ),
+        )
+        .unwrap();
+        let entries = collect_claude_usage(&dir);
+        assert_eq!(entries.len(), 2, "one row per day: {entries:?}");
+        // Newest day first.
+        assert_eq!(entries[0].day, "2026-12-04");
+        // The deduplicated call counted once, at its final output count.
+        assert_eq!(entries[0].input_tokens, 10);
+        assert_eq!(entries[0].output_tokens, 25);
+        assert_eq!(entries[0].cache_read_tokens, 100);
+        assert_eq!(entries[0].cache_write_tokens, 50);
+        assert_eq!(entries[0].cost, Some(0.5));
+        assert_eq!(entries[1].day, "2026-12-03");
+        assert_eq!(entries[1].output_tokens, 100);
+        assert_eq!(
+            entries[1].cost, None,
+            "cost only where the agent exposes it"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

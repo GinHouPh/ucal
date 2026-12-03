@@ -182,6 +182,7 @@ impl MockEngine {
 impl Engine for MockEngine {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            usage: demo_usage(),
             sidebar_collapsed: false,
             projects: self.projects.clone(),
             agents: self.agents.clone(),
@@ -1073,6 +1074,40 @@ fn seed_activities() -> Vec<Activity> {
             project: "ekklesia-saas".into(),
             text: "completed API schema inspection".into(),
             time: "Yesterday, 18:20".into(),
+        },
+    ]
+}
+
+/// The prototype's demo usage: static rows in the shape the live engine
+/// reads from the agents' own files.
+fn demo_usage() -> Vec<crate::engine::UsageRow> {
+    vec![
+        crate::engine::UsageRow {
+            agent: "claude".into(),
+            day: "2026-12-04".into(),
+            input_tokens: 41_200,
+            output_tokens: 9_450,
+            cache_read_tokens: 318_000,
+            cache_write_tokens: 54_000,
+            cost: Some(1.84),
+        },
+        crate::engine::UsageRow {
+            agent: "claude".into(),
+            day: "2026-12-03".into(),
+            input_tokens: 28_700,
+            output_tokens: 6_120,
+            cache_read_tokens: 204_000,
+            cache_write_tokens: 31_500,
+            cost: Some(1.12),
+        },
+        crate::engine::UsageRow {
+            agent: "codex".into(),
+            day: "2026-12-04".into(),
+            input_tokens: 12_400,
+            output_tokens: 3_300,
+            cache_read_tokens: 88_000,
+            cache_write_tokens: 12_000,
+            cost: None,
         },
     ]
 }

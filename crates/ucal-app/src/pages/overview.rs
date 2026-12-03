@@ -128,6 +128,80 @@ fn right_column(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         }
         ui.add_space(9.0);
     });
+    super::panel_gap(ui);
+    usage_panel(app, ui);
+}
+
+/// `.usagecard`: token totals the agents themselves exposed, over the last
+/// seven days. UCAL reads the agents' own files and never terminal content.
+fn usage_panel(app: &AppState, ui: &mut Ui) {
+    let rows = app.usage_last_days(7);
+    panel(ui, |ui| {
+        panel_head(ui, "Usage", "/ LAST 7 DAYS", |_ui| {});
+        if rows.is_empty() {
+            empty(ui, "No usage files found from Claude Code yet.");
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let (name, icon, style) = app
+                .agent(&row.agent)
+                .map(|agent| (agent.name.clone(), agent.icon.clone(), agent.style.chip()))
+                .unwrap_or_else(|| (row.agent.clone(), "\u{25c8}".into(), AGENT_PROFILE()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                agent_chip(ui, &icon, style, 22.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    text(ui, name, semi(10.0), TEXT());
+                    ui.add_space(2.0);
+                    text(
+                        ui,
+                        format!(
+                            "{} in \u{b7} {} out \u{b7} {} cache reads",
+                            thousands(row.input_tokens),
+                            thousands(row.output_tokens),
+                            thousands(row.cache_read_tokens)
+                        ),
+                        mono(9.0),
+                        MUTED(),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    text(
+                        ui,
+                        match row.cost {
+                            Some(cost) => format!("${cost:.2}"),
+                            None => "no cost exposed".into(),
+                        },
+                        mono(9.0),
+                        if row.cost.is_some() { TEXT() } else { DIM() },
+                    );
+                });
+            });
+            if index + 1 < rows.len() {
+                ui.add_space(6.0);
+            }
+        }
+        ui.add_space(6.0);
+        text(
+            ui,
+            "Read from the files the agents themselves write. UCAL never reads terminal content.",
+            sans(9.0),
+            DIM(),
+        );
+        ui.add_space(4.0);
+    });
+}
+
+fn thousands(value: u64) -> String {
+    let text = value.to_string();
+    let mut grouped = String::new();
+    for (index, ch) in text.chars().enumerate() {
+        if index > 0 && (text.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    grouped
 }
 
 /// `.repohead` strip above the session cards.

@@ -12,6 +12,15 @@
   and missing variable names are declared with empty keychain entries. The
   prototype engine refuses both by name.
 
+### Added
+
+- Usage view (F13): the Overview gains a Usage panel with per-agent token
+  totals for the last seven days, read from the files the agents themselves
+  write — today, Claude Code's own session logs, deduplicated per API call
+  (one call spans several log lines, and per-line counting over-counts by
+  more than 2x). Costs appear only where an agent exposes them; UCAL never
+  reads terminal content and never prices tokens it has no price for.
+
 ## 0.4.0 — 2026-12-04
 
 ### Changed

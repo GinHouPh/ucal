@@ -418,11 +418,25 @@ pub struct ViewState {
     pub sidebar_collapsed: bool,
 }
 
+/// One agent-day of token usage the agent itself exposed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsageRow {
+    pub agent: String,
+    pub day: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost: Option<f64>,
+}
+
 /// Immutable projection of engine state for one frame.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub projects: Vec<Project>,
     pub agents: Vec<Agent>,
+    /// Token usage the agents themselves exposed, newest day first.
+    pub usage: Vec<UsageRow>,
     /// Whether the sidebar starts collapsed.
     pub sidebar_collapsed: bool,
     pub sessions: Vec<Session>,
