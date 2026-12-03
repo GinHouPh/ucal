@@ -80,7 +80,10 @@ jobs:
           triple=$(rustc -vV | sed -n 's/host: //p')
           name="ucal-${GITHUB_REF_NAME#v}-${triple}"
           mkdir -p "dist/${name}"
-          cp target/release/ucal-app* "dist/${name}/" 2>/dev/null || true
+          # The executable only: the glob used to sweep in ucal-app.d, a rustc
+          # dep-info file that means nothing to a user.
+          cp target/release/ucal-app "dist/${name}/" 2>/dev/null || true
+          cp target/release/ucal-app.exe "dist/${name}/" 2>/dev/null || true
           cp README.md "dist/${name}/"
           if [ "$RUNNER_OS" = "Windows" ]; then
             (cd dist && 7z a "${name}.zip" "${name}")
