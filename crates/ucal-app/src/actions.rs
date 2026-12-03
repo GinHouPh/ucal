@@ -199,6 +199,7 @@ impl AppState {
                         id,
                         name: profile.name,
                         description: profile.desc,
+                        agent: profile.agent.clone(),
                         worktree: profile.worktree,
                         readonly: profile.readonly,
                         new_variable: String::new(),
@@ -356,12 +357,14 @@ impl AppState {
             Modal::AddProfile {
                 name,
                 description,
+                agent,
                 worktree,
                 readonly,
             } => {
                 self.dispatch(Command::AddProfile {
                     name,
                     description,
+                    agent,
                     worktree,
                     readonly,
                 });
@@ -403,6 +406,7 @@ impl AppState {
                 id,
                 name,
                 description,
+                agent,
                 worktree,
                 readonly,
                 // Secrets are saved one at a time from their own row, so the
@@ -413,6 +417,7 @@ impl AppState {
                     id,
                     name,
                     description,
+                    agent,
                     worktree,
                     readonly,
                 });

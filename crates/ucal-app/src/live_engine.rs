@@ -302,6 +302,16 @@ impl LiveEngine {
         self.agents = agents;
     }
 
+    /// The registry definition for an agent id, if one exists.
+    fn known_agent(&self, id: &str) -> Option<&ucal_core::AgentDefinition> {
+        let id = id.trim();
+        self.registry
+            .agents
+            .iter()
+            .find(|(known, _)| known == id)
+            .map(|(_, definition)| definition)
+    }
+
     fn reload_profiles(&mut self) {
         let stored = self.store.list_profiles().unwrap_or_default();
         let known: Vec<String> = self
@@ -314,6 +324,8 @@ impl LiveEngine {
         self.profiles = stored
             .iter()
             .map(|profile| Profile {
+                agent: profile.definition.agent_id.clone(),
+                project_override: profile.definition.project_path.clone(),
                 agent_missing: !profile.definition.agent_id.trim().is_empty()
                     && !known.contains(&profile.definition.agent_id),
                 id: format!("pr{}", profile.id),
@@ -1541,20 +1553,21 @@ impl Engine for LiveEngine {
             Command::AddProfile {
                 name,
                 description,
+                agent,
                 worktree,
                 readonly,
             } => {
+                if self.known_agent(&agent).is_none() {
+                    return vec![EngineEvent::Error(format!(
+                        "Unknown agent {agent:?}; the profile was not saved."
+                    ))];
+                }
                 let definition = ProfileDefinition {
                     name: name.trim().to_string(),
                     description: description.trim().to_string(),
                     worktree,
                     readonly,
-                    agent_id: self
-                        .agents
-                        .iter()
-                        .find(|agent| agent.enabled)
-                        .map(|agent| agent.id.clone())
-                        .unwrap_or_default(),
+                    agent_id: agent.trim().to_string(),
                     extra_args: Vec::new(),
                     project_path: self.projects.first().map(|project| project.path.clone()),
                     environment_variables: Vec::new(),
@@ -1573,10 +1586,16 @@ impl Engine for LiveEngine {
                 id,
                 name,
                 description,
+                agent,
                 worktree,
                 readonly,
             } => {
                 let _ = (worktree, readonly);
+                if self.known_agent(&agent).is_none() {
+                    return vec![EngineEvent::Error(format!(
+                        "Unknown agent {agent:?}; the profile was not saved."
+                    ))];
+                }
                 let Some(row) = self.profile_row(&id) else {
                     return vec![EngineEvent::Error("Unknown profile.".into())];
                 };
@@ -1587,6 +1606,7 @@ impl Engine for LiveEngine {
                 let mut definition = existing.definition.clone();
                 definition.name = name.trim().to_string();
                 definition.description = description.trim().to_string();
+                definition.agent_id = agent.trim().to_string();
                 match validate_profile_definition(&definition)
                     .and_then(|definition| self.store.update_profile(row, &definition))
                 {
@@ -2404,6 +2424,7 @@ mod tests {
         let add_events = engine.dispatch(Command::AddProfile {
             name: "Review".into(),
             description: "Read-only review pass".into(),
+            agent: "shell".into(),
             worktree: false,
             readonly: false,
         });
@@ -2421,12 +2442,26 @@ mod tests {
             id: id.clone(),
             name: "Review v2".into(),
             description: "Second pass".into(),
+            agent: "shell".into(),
             worktree: false,
             readonly: false,
         });
         let updated = engine.snapshot().profiles.clone();
         assert_eq!(updated[0].name, "Review v2");
         assert_eq!(updated[0].desc, "Second pass");
+        assert_eq!(updated[0].agent, "shell");
+
+        // Pointing the profile at an unknown agent is refused by name.
+        let events = engine.dispatch(Command::UpdateProfile {
+            id: id.clone(),
+            name: "Review v3".into(),
+            description: String::new(),
+            agent: "no-such-agent".into(),
+            worktree: false,
+            readonly: false,
+        });
+        assert!(matches!(events.as_slice(), [EngineEvent::Error(_)]));
+        assert_eq!(engine.snapshot().profiles[0].agent, "shell");
 
         let events = engine.dispatch(Command::UseProfile { id });
         assert!(matches!(events.as_slice(), [EngineEvent::Toast(_)]));
@@ -2434,6 +2469,7 @@ mod tests {
         // A second engine on the same store sees the saved profile.
         let reopened = engine_at(&dir);
         assert_eq!(reopened.snapshot().profiles[0].name, "Review v2");
+        assert_eq!(reopened.snapshot().profiles[0].agent, "shell");
         assert!(reopened.store.selected_profile_id().unwrap().is_some());
     }
 
@@ -2478,6 +2514,7 @@ mod tests {
         engine.dispatch(Command::AddProfile {
             name: "Echo profile".into(),
             description: String::new(),
+            agent: "shell".into(),
             worktree: false,
             readonly: false,
         });
@@ -2518,6 +2555,7 @@ mod tests {
         engine.dispatch(Command::AddProfile {
             name: "Review".into(),
             description: String::new(),
+            agent: "shell".into(),
             worktree: false,
             readonly: false,
         });
@@ -2703,6 +2741,7 @@ mod tests {
         engine.dispatch(Command::AddProfile {
             name: "Secret editor".into(),
             description: String::new(),
+            agent: "shell".into(),
             worktree: false,
             readonly: false,
         });
@@ -2842,6 +2881,7 @@ mod tests {
         engine.dispatch(Command::AddProfile {
             name: "Secret profile".into(),
             description: String::new(),
+            agent: "shell".into(),
             worktree: false,
             readonly: false,
         });
@@ -2917,6 +2957,7 @@ mod tests {
         engine.dispatch(Command::AddProfile {
             name: "Isolated".into(),
             description: String::new(),
+            agent: "shell".into(),
             worktree: true,
             readonly: false,
         });
@@ -2958,6 +2999,7 @@ mod tests {
             description: String::new(),
             worktree: false,
             readonly: false,
+            agent: "shell".into(),
         });
         let profile = engine.snapshot().profiles[0].clone();
         let stored = engine.store.list_profiles().unwrap();
@@ -3221,6 +3263,7 @@ mod tests {
             description: String::new(),
             worktree: false,
             readonly: false,
+            agent: "shell".into(),
         });
         let profile_id = engine.snapshot().profiles[0].id.clone();
         assert!(!engine.snapshot().profiles[0].agent_missing, "shell exists");

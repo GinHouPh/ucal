@@ -121,6 +121,7 @@ pub enum Modal {
     AddProfile {
         name: String,
         description: String,
+        agent: String,
         worktree: bool,
         readonly: bool,
     },
@@ -158,6 +159,7 @@ pub enum Modal {
         id: String,
         name: String,
         description: String,
+        agent: String,
         worktree: bool,
         readonly: bool,
         /// Draft name for a variable that is not declared yet.

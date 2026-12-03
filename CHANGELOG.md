@@ -13,8 +13,15 @@
 
 - A real command palette (F11): Ctrl+K or the header search pill opens a
   type-to-filter palette with navigation, one launch entry per project and
-  agent, theme toggle and activity export. Arrow keys move the selection,
-  Enter runs it, Esc closes; the old click-only quick-switch grid is gone.
+  agent, one launch entry per agent-bound profile (resolved to the profile's
+  project override when it has one), quick-create entries for projects,
+  agents and profiles, a theme toggle and activity export. Arrow keys move
+  the selection, Enter runs it, Esc closes; the old click-only quick-switch
+  grid is gone.
+- Profiles can now be bound to an agent from the UI: the create and edit
+  dialogs have an agent selector, the binding is validated against the
+  registry (an unknown agent is refused by name), it persists in the store
+  and it is what the palette's profile entries launch.
 
 ### Fixed
 

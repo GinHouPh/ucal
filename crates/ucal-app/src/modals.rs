@@ -178,7 +178,7 @@ fn palette(
                     hline(ui, LINE());
 
                     egui::ScrollArea::vertical()
-                        .max_height(320.0)
+                        .max_height(420.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing = Vec2::ZERO;

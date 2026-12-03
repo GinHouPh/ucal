@@ -154,6 +154,10 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub desc: String,
+    /// The agent id this profile launches, as stored in the registry.
+    pub agent: String,
+    /// Workspace path the profile always opens in, when it has an override.
+    pub project_override: Option<String>,
     pub shell: String,
     pub worktree: bool,
     pub readonly: bool,
@@ -647,6 +651,7 @@ pub enum Command {
     AddProfile {
         name: String,
         description: String,
+        agent: String,
         worktree: bool,
         readonly: bool,
     },
@@ -654,6 +659,7 @@ pub enum Command {
         id: String,
         name: String,
         description: String,
+        agent: String,
         worktree: bool,
         readonly: bool,
     },

@@ -12,6 +12,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             actions.push(Action::OpenModal(Modal::AddProfile {
                 name: String::new(),
                 description: String::new(),
+                agent: app
+                    .launchable_agents()
+                    .first()
+                    .map(|agent| agent.id.clone())
+                    .unwrap_or_default(),
                 worktree: false,
                 readonly: false,
             }));

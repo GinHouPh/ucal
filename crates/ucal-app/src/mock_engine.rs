@@ -483,15 +483,27 @@ impl Engine for MockEngine {
             Command::AddProfile {
                 name,
                 description,
+                agent,
                 worktree,
                 readonly,
             } => {
                 if name.trim().is_empty() {
                     return vec![EngineEvent::Error("Profile name is required.".into())];
                 }
+                let agent = if agent.trim().is_empty() {
+                    self.agents
+                        .iter()
+                        .find(|candidate| candidate.installed)
+                        .map(|candidate| candidate.id.clone())
+                        .unwrap_or_default()
+                } else {
+                    agent.trim().to_string()
+                };
                 let id = format!("pr{}", self.id());
                 self.profiles.push(Profile {
                     agent_missing: false,
+                    agent,
+                    project_override: None,
                     variables: Vec::new(),
                     id,
                     name: name.trim().into(),
@@ -510,12 +522,14 @@ impl Engine for MockEngine {
                 id,
                 name,
                 description,
+                agent,
                 worktree,
                 readonly,
             } => {
                 if let Some(profile) = self.profiles.iter_mut().find(|entry| entry.id == id) {
                     profile.name = name;
                     profile.desc = description;
+                    profile.agent = agent;
                     profile.worktree = worktree;
                     profile.readonly = readonly;
                 }
@@ -1048,6 +1062,8 @@ fn seed_profiles() -> Vec<Profile> {
     vec![
         Profile {
             agent_missing: false,
+            agent: "claude".into(),
+            project_override: None,
             id: "default".into(),
             name: "Default".into(),
             desc: "Standard interactive session with inherited environment.".into(),
@@ -1058,6 +1074,8 @@ fn seed_profiles() -> Vec<Profile> {
         },
         Profile {
             agent_missing: false,
+            agent: "codex".into(),
+            project_override: None,
             id: "planning".into(),
             name: "Planning & review".into(),
             desc: "Read-first workflow for architecture, planning and code review.".into(),
@@ -1068,6 +1086,8 @@ fn seed_profiles() -> Vec<Profile> {
         },
         Profile {
             agent_missing: false,
+            agent: "claude".into(),
+            project_override: None,
             id: "implementation".into(),
             name: "Implementation".into(),
             desc: "Development profile with isolated worktree enabled.".into(),

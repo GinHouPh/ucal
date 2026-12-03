@@ -47,6 +47,77 @@ pub fn palette_entries(app: &AppState) -> Vec<PaletteEntry> {
             });
         }
     }
+    // One entry per profile that is bound to a launchable agent: it opens the
+    // launch dialog with the profile already selected.
+    for profile in app.profiles() {
+        if profile.agent_missing || profile.agent.trim().is_empty() {
+            continue;
+        }
+        let launchable = app.launchable_agents();
+        let Some(agent) = launchable
+            .iter()
+            .find(|candidate| candidate.id == profile.agent)
+        else {
+            continue;
+        };
+        let project = profile
+            .project_override
+            .as_ref()
+            .and_then(|path| {
+                app.projects()
+                    .iter()
+                    .find(|candidate| &candidate.path == path)
+            })
+            .or_else(|| app.project(&app.live_project))
+            .or_else(|| app.projects().first());
+        let Some(project) = project else {
+            continue;
+        };
+        entries.push(PaletteEntry {
+            label: format!("Launch {} \u{b7} {}", profile.name, agent.name),
+            hint: "Profile",
+            action: crate::actions::Action::OpenModal(Modal::Launch {
+                agent: agent.id.clone(),
+                project: project.id.clone(),
+                profile: profile.id.clone(),
+                label: String::new(),
+            }),
+        });
+    }
+    entries.push(PaletteEntry {
+        label: "New project workspace".to_string(),
+        hint: "Create",
+        action: crate::actions::Action::OpenModal(Modal::AddProject {
+            name: String::new(),
+            path: String::new(),
+            branch: String::new(),
+        }),
+    });
+    entries.push(PaletteEntry {
+        label: "Register a CLI agent".to_string(),
+        hint: "Create",
+        action: crate::actions::Action::OpenModal(Modal::AddAgent {
+            name: String::new(),
+            command: String::new(),
+            vendor: String::new(),
+            description: String::new(),
+        }),
+    });
+    entries.push(PaletteEntry {
+        label: "Create session profile".to_string(),
+        hint: "Create",
+        action: crate::actions::Action::OpenModal(Modal::AddProfile {
+            name: String::new(),
+            description: String::new(),
+            agent: app
+                .launchable_agents()
+                .first()
+                .map(|agent| agent.id.clone())
+                .unwrap_or_default(),
+            worktree: false,
+            readonly: false,
+        }),
+    });
     entries.push(PaletteEntry {
         label: "Toggle light / dark theme".to_string(),
         hint: "Settings",
@@ -105,6 +176,27 @@ fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
 fn full_input(ui: &mut Ui, id: &str, buffer: &mut String, hint: &str) {
     let width = ui.available_width();
     input(ui, id, buffer, hint, width);
+}
+
+/// The agent a profile launches, chosen from the launchable registry.
+fn agent_select(app: &AppState, ui: &mut Ui, agent: &mut String, id: &str) {
+    field(ui, "Agent", |ui| {
+        let options: Vec<(String, String)> = app
+            .launchable_agents()
+            .iter()
+            .map(|candidate| (candidate.id.clone(), candidate.name.clone()))
+            .collect();
+        if options.is_empty() {
+            text(ui, "No launchable agents registered.", sans(12.0), MUTED());
+            return;
+        }
+        if !options.iter().any(|(value, _)| value == agent) {
+            *agent = options[0].0.clone();
+        }
+        if let Some(value) = full_select(ui, id, agent, &options) {
+            *agent = value;
+        }
+    });
 }
 
 fn full_select(
@@ -171,6 +263,7 @@ pub fn body(
         Modal::AddProfile {
             name,
             description,
+            agent,
             worktree,
             readonly,
         } => {
@@ -185,6 +278,7 @@ pub fn body(
                     "When should this profile be used?",
                 )
             });
+            agent_select(app, ui, agent, "m-profile-agent");
             field(ui, "Working directory strategy", |ui| {
                 let options = [
                     ("false".to_string(), "Use project directory".to_string()),
@@ -378,6 +472,7 @@ pub fn body(
             id,
             name,
             description,
+            agent,
             worktree,
             readonly,
             new_variable,
@@ -389,6 +484,7 @@ pub fn body(
             field(ui, "Description", |ui| {
                 full_input(ui, "m-edit-profile-desc", description, "")
             });
+            agent_select(app, ui, agent, "m-edit-profile-agent");
             field(ui, "Git worktree", |ui| {
                 let options = [
                     ("false".to_string(), "Disabled".to_string()),
@@ -665,6 +761,50 @@ mod palette_tests {
             .expect("at least one launch entry");
         app.apply(entry.action.clone());
         assert!(matches!(app.modal, Some(Modal::Launch { .. })));
+    }
+
+    #[test]
+    fn profiles_bound_to_launchable_agents_get_launch_entries() {
+        let app = AppState::default();
+        let entries = palette_entries(&app);
+        let profile_entries: Vec<&PaletteEntry> = entries
+            .iter()
+            .filter(|entry| entry.hint == "Profile")
+            .collect();
+        assert!(!profile_entries.is_empty(), "mock profiles are agent-bound");
+        // Running one opens the launch dialog with that profile preselected.
+        let entry = profile_entries[0];
+        let mut app = AppState::default();
+        app.apply(entry.action.clone());
+        let Some(Modal::Launch { profile, .. }) = &app.modal else {
+            panic!("expected the launch modal");
+        };
+        let expected = app
+            .profiles()
+            .iter()
+            .find(|candidate| entry.label.contains(&candidate.name))
+            .map(|candidate| candidate.id.clone())
+            .unwrap();
+        assert_eq!(*profile, expected);
+    }
+
+    #[test]
+    fn creation_entries_open_their_dialogs() {
+        let mut app = AppState::default();
+        for label in [
+            "New project workspace",
+            "Register a CLI agent",
+            "Create session profile",
+        ] {
+            let entries = palette_entries(&app);
+            let entry = entries
+                .iter()
+                .find(|entry| entry.label == label)
+                .unwrap_or_else(|| panic!("{label} missing"));
+            app.apply(entry.action.clone());
+            assert!(app.modal.is_some(), "{label} opened nothing");
+            app.modal = None;
+        }
     }
 
     #[test]
