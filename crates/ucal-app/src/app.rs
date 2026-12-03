@@ -562,6 +562,12 @@ impl AppState {
             EngineEvent::Toast(message) | EngineEvent::Error(message) => {
                 self.notify(message.clone())
             }
+            EngineEvent::TranscriptSaved(path) => {
+                self.toast = Some(Toast {
+                    message: format!("Transcript saved to {path}"),
+                    shown_at: Instant::now(),
+                });
+            }
             EngineEvent::SessionCreated(id) => self.selected_session = id.clone(),
             EngineEvent::ProjectCreated(id) => self.selected_project = id.clone(),
         }

@@ -21,6 +21,8 @@ pub enum Action {
     StopOrRestart(String),
     SessionDetails(String),
     DeleteSession(String),
+    /// Export a session's terminal history to a text file.
+    ExportTranscript(String),
     CleanupWorktree(String),
     CleanupWorktrees,
     ClearActivityFilters,
@@ -133,6 +135,9 @@ impl AppState {
             }
             Action::DeleteSession(id) => {
                 self.modal = Some(Modal::ConfirmDelete { session: id });
+            }
+            Action::ExportTranscript(id) => {
+                self.dispatch(Command::ExportTranscript { id });
             }
             Action::CleanupWorktree(id) => {
                 self.modal = Some(Modal::ConfirmCleanup { session: id });

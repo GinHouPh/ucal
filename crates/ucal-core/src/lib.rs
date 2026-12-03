@@ -1898,6 +1898,21 @@ pub struct SessionSummary {
     pub status: SessionStatus,
 }
 
+/// One transcript line: the row's text with trailing padding trimmed, plus
+/// whether the next row continues this one (a soft wrap).
+fn transcript_row(screen: &vt100::Screen, row: u16, cols: u16) -> (String, bool) {
+    let mut text = String::new();
+    for col in 0..cols {
+        if let Some(cell) = screen.cell(row, col) {
+            text.push_str(cell.contents());
+        }
+    }
+    while text.ends_with(' ') {
+        text.pop();
+    }
+    (text, screen.row_wrapped(row))
+}
+
 fn indexed_or_rgb(color: vt100::Color) -> Option<[u8; 3]> {
     match color {
         vt100::Color::Default => None,
@@ -2114,6 +2129,41 @@ impl SessionManager {
     /// The live screen.
     pub fn terminal_snapshot(&mut self, session_id: u64) -> Option<TerminalSnapshot> {
         self.terminal_snapshot_at(session_id, 0)
+    }
+
+    /// The whole terminal history of a session as plain text: the scrollback
+    /// followed by the live screen, with soft-wrapped rows joined back into
+    /// single lines and trailing padding trimmed.
+    pub fn transcript(&mut self, session_id: u64) -> Option<String> {
+        let session = self.sessions.get_mut(&session_id)?;
+        let (_, cols) = session.terminal.screen().size();
+        let cols = cols.get();
+        let maximum = session.terminal.screen().scrollback_len();
+        let mut parts: Vec<(String, bool)> = Vec::with_capacity(maximum + 1);
+        // Walking the scrollback offset from oldest to newest exposes one new
+        // history line per step at the top of the rows-tall window.
+        for offset in (1..=maximum).rev() {
+            let screen = session.terminal.screen_mut();
+            screen.set_scrollback(offset);
+            parts.push(transcript_row(screen, 0, cols));
+        }
+        let screen = session.terminal.screen_mut();
+        screen.set_scrollback(0);
+        let rows = screen.size().0.get();
+        for row in 0..rows {
+            parts.push(transcript_row(screen, row, cols));
+        }
+        let mut text = String::with_capacity(parts.iter().map(|(line, _)| line.len() + 1).sum());
+        for (line, wrapped) in parts {
+            text.push_str(&line);
+            if !wrapped {
+                text.push('\n');
+            }
+        }
+        while text.ends_with('\n') {
+            text.pop();
+        }
+        Some(text)
     }
 
     /// The screen as it looked `scrollback` lines ago, clamped to the history

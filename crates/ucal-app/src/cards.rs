@@ -202,6 +202,16 @@ pub fn live_tile(
     actions: &mut Vec<Action>,
 ) {
     let body_pad = if maximized { 20.0 } else { 12.0 };
+    // The whole-tile click is registered first so the header buttons (added
+    // later, and therefore topmost at equal distance) win the hit test.
+    let click = ui.interact(
+        rect,
+        ui.id().with(("live-tile", &session.id)),
+        Sense::click(),
+    );
+    if click.clicked() {
+        actions.push(Action::Maximize(session.id.clone()));
+    }
     let selected = app.selected_session == session.id;
     let stroke = if selected || maximized {
         Stroke::new(1.0_f32, LIVE_SELECTED())
@@ -244,7 +254,14 @@ pub fn live_tile(
             }
             text(ui, session.branch.clone(), mono(9.0), DIM());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let _ = button(ui, "▣ Maximize", BtnKind::Mini);
+                if maximized {
+                    if button(ui, "⇩ Export transcript", BtnKind::Mini).clicked() {
+                        actions.push(Action::ExportTranscript(session.id.clone()));
+                    }
+                    ui.add_space(7.0);
+                } else {
+                    let _ = button(ui, "▣ Maximize", BtnKind::Mini);
+                }
                 ui.add_space(7.0);
                 status_badge(ui, session.status);
                 if app.focused_tile.as_deref() == Some(session.id.as_str()) {
@@ -312,14 +329,6 @@ pub fn live_tile(
         }
     }
 
-    let click = ui.interact(
-        rect,
-        ui.id().with(("live-tile", &session.id)),
-        Sense::click(),
-    );
-    if click.clicked() {
-        actions.push(Action::Maximize(session.id.clone()));
-    }
     if click.hovered() && !maximized {
         ui.painter().rect_stroke(
             rect,

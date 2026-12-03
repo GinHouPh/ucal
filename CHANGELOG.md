@@ -28,7 +28,18 @@
   registry (an unknown agent is refused by name); both persist in the store,
   cross the profile projection, and drive the palette's profile entries.
 
+- Transcript export (F12): a maximized session tile offers "Export
+  transcript", writing the whole terminal history — scrollback plus live
+  screen, soft-wrapped rows joined — to a timestamped text file under the
+  workspace data directory, and names the path in a toast. The prototype
+  engine refuses by name because it has no real terminal.
+
 ### Fixed
+
+- A live tile's whole-card click handler was registered after its header
+  widgets, so it won every hit test against them — the header's Maximize
+  button was dead code, and new header buttons could never receive a click.
+  The card click is now registered first, so header buttons win.
 
 - Modals opened by clicking a control outside the dialog's own rect (the
   header search pill, the top-right launch button) closed themselves on the

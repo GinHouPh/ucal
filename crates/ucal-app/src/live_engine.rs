@@ -393,6 +393,58 @@ impl LiveEngine {
         id.strip_prefix("pr")?.parse().ok()
     }
 
+    /// Write a session's terminal history next to the workspace data and name
+    /// the file after the project and label.
+    fn export_transcript(&mut self, id: &str) -> Vec<EngineEvent> {
+        let Some(core_id) = self.core_id(id) else {
+            return vec![EngineEvent::Error("Unknown session.".into())];
+        };
+        let Some(text) = self.manager.transcript(core_id) else {
+            return vec![EngineEvent::Error("Unknown session.".into())];
+        };
+        let dir = match self
+            .registry_path
+            .parent()
+            .map(|parent| parent.join("transcripts"))
+        {
+            Some(dir) => dir,
+            None => return vec![EngineEvent::Error("No data directory.".into())],
+        };
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            return vec![EngineEvent::Error(format!(
+                "Transcript export failed: {error}"
+            ))];
+        }
+        let label = self
+            .sessions
+            .iter()
+            .find(|candidate| candidate.view.id == id)
+            .map(|candidate| candidate.view.title.clone())
+            .unwrap_or_else(|| "session".into());
+        let project = label;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|since| since.as_secs())
+            .unwrap_or_default();
+        let name: String = format!("{project}-{stamp}")
+            .chars()
+            .map(|ch| {
+                if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+                    ch
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let path = dir.join(format!("{name}.txt"));
+        match std::fs::write(&path, &text) {
+            Ok(()) => vec![EngineEvent::TranscriptSaved(path.display().to_string())],
+            Err(error) => vec![EngineEvent::Error(format!(
+                "Transcript export failed: {error}"
+            ))],
+        }
+    }
+
     fn core_id(&self, id: &str) -> Option<u64> {
         self.sessions
             .iter()
@@ -1022,6 +1074,7 @@ impl Engine for LiveEngine {
 
     fn dispatch(&mut self, command: Command) -> Vec<EngineEvent> {
         match command {
+            Command::ExportTranscript { id } => self.export_transcript(&id),
             Command::Launch {
                 agent,
                 project,

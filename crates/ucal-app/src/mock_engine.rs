@@ -214,6 +214,10 @@ impl Engine for MockEngine {
 
     fn dispatch(&mut self, command: Command) -> Vec<EngineEvent> {
         match command {
+            Command::ExportTranscript { .. } => vec![EngineEvent::Error(
+                "Transcript export needs a live session; the prototype has no real terminal."
+                    .into(),
+            )],
             Command::Launch {
                 agent,
                 project,
@@ -1105,6 +1109,13 @@ fn seed_profiles() -> Vec<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_export_is_refused_in_the_prototype() {
+        let mut engine = MockEngine::default();
+        let events = engine.dispatch(Command::ExportTranscript { id: "s1".into() });
+        assert!(matches!(events.as_slice(), [EngineEvent::Error(_)]));
+    }
 
     #[test]
     fn launch_prepends_a_running_session_and_emits_its_id() {

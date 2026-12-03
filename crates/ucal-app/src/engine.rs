@@ -573,6 +573,10 @@ impl Snapshot {
 /// User intent. One variant per control that changes domain state.
 #[derive(Clone, Debug)]
 pub enum Command {
+    /// Write a session's terminal history to a text file.
+    ExportTranscript {
+        id: String,
+    },
     Launch {
         agent: String,
         project: String,
@@ -701,6 +705,8 @@ pub enum Command {
 pub enum EngineEvent {
     Toast(String),
     Error(String),
+    /// A transcript was written; the value is the file path.
+    TranscriptSaved(String),
     /// A new mock/session record; the UI may select it.
     SessionCreated(String),
     /// A new project record; the UI may select it.
