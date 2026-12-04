@@ -515,7 +515,7 @@ Tests: 74 app + 42 core. Final state: `cargo fmt --check`, `cargo clippy --works
 --all-targets -- -D warnings`, `cargo test --workspace` all green; the live app starts, renders
 and exits cleanly.
 
-## 22. Post-milestone releases (0.3.0 → 0.5.0)
+## 22. Post-milestone releases (0.3.0 → 0.5.1)
 
 After M9 the plan went into release cadence, driven by dogfooding and the PRD's
 remaining P1/P2 items. Each release kept the three-OS CI matrix, `cargo-deny`
@@ -563,6 +563,18 @@ The README screenshots were re-captured against the current chrome, including a
 real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
+
+### 0.5.1 — the last deferrals close
+
+The three items §23 had been carrying all landed. Double-click-to-maximize
+uses its own 500 ms window instead of egui's built-in 0.3 s detection, so it
+is robust and verifiable with synthetic input. Extended scrollback became a
+real persisted setting: a Settings toggle makes new sessions keep 5000 lines
+instead of 1000 (running sessions keep the buffer they were born with). The
+read-only profile flag stopped being advisory: adapters can declare
+`readonly_args` in `agents.toml`, a read-only launch appends them to the
+child's argv, and the tile shows a READ-ONLY badge — verified end-to-end
+against a real PTY. Tests at 0.5.1: 106 app + 53 core.
 
 ## 23. What is deliberately not done
 
