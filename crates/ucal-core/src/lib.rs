@@ -2036,6 +2036,46 @@ pub enum SessionStatus {
     Error,
 }
 
+/// Removes ANSI escape sequences (CSI, OSC and two-character escapes) from
+/// terminal output so status patterns can match styled text. The vt100 parser
+/// already renders the grid without them; this cleans the raw stream the
+/// status tracker sees.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            // CSI: parameter and intermediate bytes, then one final 0x40..=0x7E.
+            Some('[') => {
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            // OSC: terminated by BEL or by ESC \.
+            Some(']') => {
+                while let Some(next) = chars.next() {
+                    if next == '\u{7}' {
+                        break;
+                    }
+                    if next == '\u{1b}' {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            // Any other two-character escape: drop both characters.
+            _ => {}
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionStatusTracker {
     status: SessionStatus,
@@ -2067,7 +2107,8 @@ impl SessionStatusTracker {
         if matches!(self.status, SessionStatus::Exited(_) | SessionStatus::Error) {
             return None;
         }
-        self.output_tail.push_str(screen_text);
+        // The caller hands the raw stream; patterns must match styled text.
+        self.output_tail.push_str(&strip_ansi(screen_text));
         if self.output_tail.len() > 8192 {
             let cutoff = self.output_tail.len() - 4096;
             let keep_from = self
@@ -3593,6 +3634,37 @@ waiting_for_input = [""]
 "#
         )
         .is_err());
+    }
+
+    #[test]
+    fn strip_ansi_removes_escape_sequences_but_keeps_text() {
+        assert_eq!(strip_ansi("plain text"), "plain text");
+        // A styled prompt collapses to its words.
+        assert_eq!(
+            strip_ansi("Approve \u{1b}[1mthis action?\u{1b}[0m"),
+            "Approve this action?"
+        );
+        // Cursor movement and colours with parameters disappear whole.
+        assert_eq!(strip_ansi("a\u{1b}[2;3Hb\u{1b}[38;5;196mc"), "abc");
+        // OSC titles with a BEL terminator vanish, including the terminator.
+        assert_eq!(strip_ansi("x\u{1b}]0;title\u{1b}\u{7}y"), "xy");
+        // OSC ended by ESC \ consumes both terminator characters.
+        assert_eq!(strip_ansi("x\u{1b}]0;title\u{1b}\\y"), "xy");
+        // A bare two-character escape is dropped entirely.
+        assert_eq!(strip_ansi("a\u{1b}Mb"), "ab");
+        // An unterminated sequence at the end of the stream stays safe.
+        assert_eq!(strip_ansi("tail\u{1b}[3"), "tail");
+    }
+
+    #[test]
+    fn status_patterns_match_styled_output() {
+        let start = Instant::now();
+        let mut tracker = SessionStatusTracker::new(vec!["Approve this action?".into()], start);
+        // The agent bolds part of the prompt; the pattern still matches.
+        assert_eq!(
+            tracker.observe_output("Approve \u{1b}[1mthis action?\u{1b}[0m", start),
+            Some(SessionStatus::WaitingForInput)
+        );
     }
 
     #[test]

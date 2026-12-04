@@ -1,5 +1,13 @@
 # Changelog
 
+### Fixed
+
+- Status detection now strips ANSI escape sequences before matching an agent's
+  `waiting_for_input` patterns, so a prompt the agent styles with colours or
+  bold text (escapes between the words) still flips the session to *needs
+  input*. Previously the raw PTY bytes were matched literally and styled
+  prompts were invisible to the tracker.
+
 ## 0.5.0 — 2026-12-04
 
 ### Added
