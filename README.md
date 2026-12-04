@@ -61,6 +61,9 @@ exist: there is no collector and terminal content is never captured.
   `agents.toml`) to the launch and marks the tile READ-ONLY; agents without
   that argv keep the flag advisory.
 - **Projects**: SQLite-backed workspaces with pinning and validation.
+- **Screenshot refresh**: `docs/screens/capture.md` documents the debug-only
+  `UCAL_SHOT_PAGE`/`UCAL_SHOT_LIGHT` hooks and the capture script flow that
+  keeps these images in sync with the chrome.
 - **Activity**: persisted event feed with type/project/search filters and JSON
   export.
 - **Command palette**: Ctrl+K (or the header search pill) opens a

@@ -52,10 +52,37 @@ impl eframe::App for UcalApp {
 
         // The palette follows the stored preference, so the toggle takes effect
         // on the next frame rather than after a restart.
-        let want_light = !self.state.settings().theme;
+        let mut want_light = !self.state.settings().theme;
+        // Screenshot automation, debug builds only (see docs/screens/capture.md):
+        // UCAL_SHOT_LIGHT forces the light palette for the docs captures.
+        #[cfg(debug_assertions)]
+        if std::env::var("UCAL_SHOT_LIGHT").as_deref() == Ok("1") {
+            want_light = true;
+        }
         if theme::light_mode() != want_light {
             theme::set_light(want_light);
             theme::apply_style(ctx);
+        }
+
+        // Screenshot automation, debug builds only: UCAL_SHOT_PAGE pins the
+        // page every frame so a capture script does not have to click through
+        // the navigation.
+        #[cfg(debug_assertions)]
+        if let Ok(pinned) = std::env::var("UCAL_SHOT_PAGE") {
+            let page = match pinned.as_str() {
+                "overview" => Some(Page::Overview),
+                "sessions" => Some(Page::Sessions),
+                "activity" => Some(Page::Activity),
+                "agents" => Some(Page::Agents),
+                "projects" => Some(Page::Projects),
+                "profiles" => Some(Page::Profiles),
+                "settings" => Some(Page::Settings),
+                "live" => Some(Page::Live),
+                _ => None,
+            };
+            if let Some(page) = page {
+                self.state.page = page;
+            }
         }
 
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
