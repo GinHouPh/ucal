@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Robust double-click-to-maximize: two clicks on the title bar within 500 ms
+  toggle maximize/restore (own timing window instead of egui's built-in
+  0.3 s detection, which was too tight to hit reliably).
+- Extended scrollback preference: Settings gains an "Extended scrollback"
+  toggle; new sessions then keep 5000 lines of terminal history instead of
+  1000. The choice persists in SQLite, and sessions already running keep the
+  buffer they were born with.
+- Read-only profiles now drive the launch: an adapter can declare
+  `readonly_args` in `agents.toml`, and launching a read-only profile appends
+  them to the child's argv and marks the tile with a READ-ONLY badge. Agents
+  without `readonly_args` keep the flag advisory (badge only).
+
 ### Fixed
 
 - Status detection now strips ANSI escape sequences before matching an agent's

@@ -96,6 +96,9 @@ impl SessionStatus {
 #[derive(Clone, Debug)]
 pub struct Session {
     pub id: String,
+    /// The profile launched read-only: adapter read-only args were appended
+    /// and the tile shows the badge.
+    pub read_only: bool,
     /// Whether the session's stored terminal history matches the current
     /// sessions-page search (set by the engine, not by the UI).
     pub transcript_hit: bool,
@@ -184,6 +187,8 @@ pub struct ProfileVariable {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub restore: bool,
+    /// New sessions keep 5000 lines of scrollback instead of 1000.
+    pub extended_scrollback: bool,
     pub notifications: bool,
     /// OS-level toasts, not the in-app notice.
     pub desktop_notifications: bool,
@@ -197,6 +202,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             restore: true,
+            extended_scrollback: false,
             notifications: true,
             desktop_notifications: false,
             confirm_close: true,
@@ -225,6 +231,7 @@ impl Settings {
     pub fn set(&mut self, key: &str, value: bool) {
         match key {
             "restore" => self.restore = value,
+            "extendedScrollback" => self.extended_scrollback = value,
             "notifications" => self.notifications = value,
             "desktopNotifications" | "sounds" => self.desktop_notifications = value,
             "confirmClose" => self.confirm_close = value,
@@ -831,6 +838,7 @@ mod tests {
         let snapshot = Snapshot {
             sessions: vec![Session {
                 transcript_hit: false,
+                read_only: false,
                 id: "s1".into(),
                 agent: "a".into(),
                 project: "p".into(),

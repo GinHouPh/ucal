@@ -263,6 +263,10 @@ pub fn live_tile(
                     let _ = button(ui, "▣ Maximize", BtnKind::Mini);
                 }
                 ui.add_space(7.0);
+                if session.read_only {
+                    crate::widgets::badge(ui, "READ-ONLY", AMBER(), AMBER_BG());
+                    ui.add_space(7.0);
+                }
                 status_badge(ui, session.status);
                 if app.focused_tile.as_deref() == Some(session.id.as_str()) {
                     ui.add_space(7.0);

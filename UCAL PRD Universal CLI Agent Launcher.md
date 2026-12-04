@@ -487,8 +487,9 @@ mock data and the prototype's copy so the design can still be reviewed in isolat
 | Team config (F14) | Implemented: Settings exports every agent and profile as TOML (variable names travel, values never do), and import merges it — new agents join the registry through the validated atomic write, existing ones are left alone, profiles are upserted by name, missing variable names are declared with empty keychain entries |
 | Usage view (F13) | Implemented for Claude Code: the Overview shows per-agent token totals for the last seven days, read from the agent's own session logs under `~/.claude/projects`, deduplicated per API call (`requestId` + `message.id`, keeping the largest final `output_tokens` — per-line counting over-counts by more than 2x). Costs appear only where the agent's own records carry them. No terminal content is ever read |
 | Live engine by default | Implemented: the app opens on the real workspace with no seeded data; `UCAL_ENGINE=prototype` opts into the design demo |
+| Read-only profiles | Implemented: an adapter may declare `readonly_args` in `agents.toml`; launching a read-only profile appends them to the child's argv and marks the tile with a READ-ONLY badge. Agents without `readonly_args` keep the flag advisory (badge only) |
+| Extended scrollback | Implemented: a Settings toggle (persisted in SQLite) makes new sessions keep 5000 lines of scrollback instead of 1000; running sessions keep the buffer they were born with |
 
-Known deviations from this document, kept deliberately: worktree/read-only profile flags (stored;
-read-only is advisory only), scrollback bounded at 1000 lines, and terminal tiles that keep the
+Known deviations from this document, kept deliberately: terminal tiles keep the
 dark palette in the light theme. F15 (plugin API) remains out of scope until the declarative
 registry is exhausted, as the project plan records.

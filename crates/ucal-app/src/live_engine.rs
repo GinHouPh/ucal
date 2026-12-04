@@ -186,6 +186,7 @@ impl LiveEngine {
                 };
                 let view = Session {
                     transcript_hit: false,
+                    read_only: false,
                     id: format!("h{}", row.id),
                     agent: row
                         .metadata
@@ -696,6 +697,7 @@ impl LiveEngine {
             LiveSession {
                 view: Session {
                     transcript_hit: false,
+                    read_only: false,
                     id: id.clone(),
                     agent: file_name(&row.metadata.command),
                     project,
@@ -1010,8 +1012,17 @@ impl LiveEngine {
             }
         };
         let profile_id = profile.as_ref().map(|(id, _)| *id);
+        let mut read_only = false;
         if let Some((_, definition)) = &profile {
             metadata.args.extend(definition.extra_args.iter().cloned());
+            if definition.readonly {
+                // The read-only flag drives real behaviour when the adapter
+                // declares argv for it; the tile badge marks it either way.
+                if let Some((_, agent)) = self.registry.agents.iter().find(|(id, _)| id == agent) {
+                    metadata.args.extend(agent.readonly_args.iter().cloned());
+                }
+                read_only = true;
+            }
         }
 
         let title = if label.trim().is_empty() {
@@ -1062,6 +1073,14 @@ impl LiveEngine {
             .find(|(id, _)| id == agent)
             .map(|(_, definition)| definition.waiting_for_input.clone())
             .unwrap_or_default();
+        // New sessions pick up the scrollback setting; running ones keep
+        // the buffer they were born with.
+        self.manager
+            .set_scrollback_capacity(if self.settings.extended_scrollback {
+                5_000
+            } else {
+                1_000
+            });
         let core_id =
             match self
                 .manager
@@ -1091,6 +1110,7 @@ impl LiveEngine {
             LiveSession {
                 view: Session {
                     transcript_hit: false,
+                    read_only,
                     id: id.clone(),
                     agent: agent.to_string(),
                     project: project.to_string(),
@@ -1598,6 +1618,9 @@ impl Engine for LiveEngine {
                         }
                     }
                     "worktreeWarn" | "worktree_warn" => settings.git_worktrees_enabled = value,
+                    "extendedScrollback" | "extended_scrollback" => {
+                        settings.extended_scrollback = value
+                    }
                     "confirmClose" | "confirm_close" => {
                         return vec![EngineEvent::Error(
                             "Confirmations are always on for stop, remove and cleanup.".into(),
@@ -1689,6 +1712,7 @@ impl Engine for LiveEngine {
                     ))];
                 }
                 let definition = AgentDefinition {
+                    readonly_args: Vec::new(),
                     name: name.trim().to_string(),
                     executable: command.trim().to_string(),
                     enabled: true,
@@ -2105,6 +2129,7 @@ fn relative_time(at_unix: i64, now: i64) -> String {
 fn settings_from(settings: &AppSettings) -> Settings {
     Settings {
         restore: settings.restore_workspace_on_startup,
+        extended_scrollback: settings.extended_scrollback,
         notifications: settings.in_app_notices_enabled,
         desktop_notifications: settings.desktop_notifications_enabled,
         // Confirmations are unconditional in this build, not a preference.
@@ -3063,6 +3088,68 @@ mod tests {
         assert_eq!(imported.variables.len(), 1);
         assert!(!imported.variables[0].has_value, "no value travelled");
         let _ = agents_added;
+    }
+
+    #[test]
+    fn a_readonly_profile_appends_the_adapters_readonly_args() {
+        // The adapter declares what read-only means for it: here, a shell
+        // command that prints a marker instead of starting an interactive
+        // session.
+        // The adapter declares what read-only means for it: here, a shell
+        // command that prints a marker. On Windows the shell is cmd.exe
+        // (its /k switch), elsewhere sh -c.
+        let marker_args = if cfg!(windows) {
+            "[\"/k\", \"echo readonly-marker\"]"
+        } else {
+            "[\"-c\", \"echo readonly-marker\"]"
+        };
+        let mut engine = engine_with(&shell_agent_toml("sh", "Shell", None).replace(
+            "[agents.sh]",
+            &format!("[agents.sh]\nreadonly_args = {marker_args}"),
+        ));
+        let project = engine.snapshot().projects[0].id.clone();
+        // A read-only profile with no extra argv: the marker can only come
+        // from the adapter's readonly_args.
+        engine
+            .dispatch(Command::AddProfile {
+                name: "Locked".into(),
+                description: String::new(),
+                agent: "sh".into(),
+                project: None,
+                worktree: false,
+                readonly: true,
+            })
+            .iter()
+            .for_each(|event| assert!(!matches!(event, EngineEvent::Error(_))));
+        let profile = engine.snapshot().profiles[0].id.clone();
+        engine.dispatch(Command::UseProfile { id: profile });
+        let launched = engine.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project,
+            profile: String::new(),
+            label: "locked".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &launched[0] else {
+            panic!("expected a created session: {launched:?}");
+        };
+        let id = id.clone();
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("readonly-marker")),
+            "the adapter's read-only argv never reached the process: {}",
+            screen(&engine, &id)
+        );
+        assert!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .unwrap()
+                .read_only,
+            "the session carries the read-only flag"
+        );
+        engine.dispatch(Command::StopSession { id });
     }
 
     #[test]

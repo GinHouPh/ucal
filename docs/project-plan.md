@@ -566,14 +566,13 @@ Tests at 0.5.0: 105 app + 49 core.
 
 ## 23. What is deliberately not done
 
-- Light theme (palette unbuilt), worktree/read-only
-  profile flags beyond storage (read-only is advisory). Agent ids can now be renamed from the
-  editor: the registry entry moves atomically and profiles follow, so a rename cannot strand them.
-  The light theme is no longer deferred either: `theme.rs` holds a `Palette` with a dark and a
-  light table, the toggle switches it on the next frame, and a contrast test holds body text to
-  4.5:1 on every surface in both. That work also fixed a seam: the window background is now
-  painted before the panels, so an unpainted gap can no longer show the platform clear colour as
-  a black bar on a light palette.
-  Scrollback works now: `vt100` 0.18 (upgraded from 0.15, which underflowed when the offset
-  exceeded the screen height) keeps 1000 lines, the wheel scrolls them when the CLI has not taken
-  the mouse, and a keystroke returns to the live screen.
+- Terminal tiles keep the dark palette in the light theme (the ANSI colours
+  an agent emits are not restyled). Everything else on the old deferral list
+  has since landed: the read-only profile flag now drives the launch (an
+  adapter's `readonly_args` in `agents.toml` are appended to the child's argv
+  and the tile shows a READ-ONLY badge; agents without that argv keep the
+  flag advisory), and scrollback is a preference — 1000 lines by default,
+  5000 with Extended scrollback, persisted in SQLite and applied to sessions
+  launched after the change. Double-click-to-maximize uses its own 500 ms
+  timing window in the title-bar handler instead of egui's built-in 0.3 s
+  detection, so it is verifiable and no longer timing-luck.

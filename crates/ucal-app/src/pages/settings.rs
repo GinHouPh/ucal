@@ -86,6 +86,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     "Enable session worktrees",
                     "Let profiles that ask for one start in a fresh git worktree.",
                 ),
+                Row::toggle(
+                    "extendedScrollback",
+                    "Extended scrollback",
+                    "New sessions keep 5000 lines of terminal history instead of 1000. Sessions already running keep the buffer they were born with.",
+                ),
             ],
         ),
         (

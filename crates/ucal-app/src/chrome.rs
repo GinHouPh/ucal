@@ -15,6 +15,10 @@ const EDGE: f32 = 5.0;
 /// Corners get a little more room than the flat edges.
 const CORNER: f32 = 14.0;
 
+/// Two clicks within this window count as a double-click. Wider than egui's
+/// built-in 0.3 s so the gesture survives slower input paths.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Registers `rect` as a draggable, double-clickable title area. Call it before
 /// the area's buttons so they stay on top of it in the hit test.
 pub fn title_drag(ui: &mut Ui, id: &str, rect: Rect, ctx: &Context) {
@@ -23,8 +27,24 @@ pub fn title_drag(ui: &mut Ui, id: &str, rect: Rect, ctx: &Context) {
     if response.dragged() {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
-    if response.double_clicked() {
-        toggle_maximize(ctx);
+    if response.clicked() {
+        // Own the double-click timing: egui's built-in window is 0.3 s between
+        // releases, which scripted and slower input can miss.
+        let click_id = Id::new((id, "last-click"));
+        let now = std::time::Instant::now();
+        let last = ctx.memory(|memory| memory.data.get_temp::<std::time::Instant>(click_id));
+        if last.is_some_and(|previous| now.duration_since(previous) <= DOUBLE_CLICK) {
+            // Consume the pair so a third click starts a new count.
+            ctx.memory_mut(|memory| {
+                memory.data.insert_temp(
+                    click_id,
+                    now - DOUBLE_CLICK - std::time::Duration::from_millis(1),
+                )
+            });
+            toggle_maximize(ctx);
+        } else {
+            ctx.memory_mut(|memory| memory.data.insert_temp(click_id, now));
+        }
     }
 }
 

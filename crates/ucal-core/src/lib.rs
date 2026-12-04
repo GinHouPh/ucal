@@ -117,6 +117,11 @@ pub struct AgentDefinition {
     pub version_check: Option<Vec<String>>,
     #[serde(default)]
     pub waiting_for_input: Vec<String>,
+    /// Extra argv appended when a read-only profile launches this agent, so
+    /// the flag can drive real behaviour (e.g. a `--read-only`-style flag the
+    /// CLI understands). Agents without one keep the flag advisory.
+    #[serde(default)]
+    pub readonly_args: Vec<String>,
 }
 
 fn enabled_by_default() -> bool {
@@ -719,6 +724,8 @@ impl ThemePreference {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppSettings {
     pub theme: ThemePreference,
+    /// New sessions keep 5000 lines of scrollback instead of 1000.
+    pub extended_scrollback: bool,
     pub in_app_notices_enabled: bool,
     pub desktop_notifications_enabled: bool,
     pub restore_workspace_on_startup: bool,
@@ -728,6 +735,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            extended_scrollback: false,
             theme: ThemePreference::Dark,
             in_app_notices_enabled: true,
             desktop_notifications_enabled: false,
@@ -920,6 +928,8 @@ impl SqliteStore {
                      CHECK (sidebar_collapsed IN (0, 1)),
                  restore_workspace_on_startup INTEGER NOT NULL DEFAULT 1
                      CHECK (restore_workspace_on_startup IN (0, 1)),
+                 extended_scrollback INTEGER NOT NULL DEFAULT 0
+                     CHECK (extended_scrollback IN (0, 1)),
                  git_worktrees_enabled INTEGER NOT NULL DEFAULT 0
                      CHECK (git_worktrees_enabled IN (0, 1)),
                  selected_profile_id INTEGER,
@@ -1052,6 +1062,16 @@ impl SqliteStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if !session_columns.iter().any(|name| name == "transcript") {
             connection.execute_batch("ALTER TABLE sessions ADD COLUMN transcript TEXT;")?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "extended_scrollback")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN extended_scrollback INTEGER NOT NULL DEFAULT 0
+                     CHECK (extended_scrollback IN (0, 1));",
+            )?;
         }
         if !app_state_columns
             .iter()
@@ -1552,7 +1572,8 @@ impl SqliteStore {
             .connection
             .query_row(
                 "SELECT theme, in_app_notices_enabled, desktop_notifications_enabled,
-                        restore_workspace_on_startup, git_worktrees_enabled
+                        restore_workspace_on_startup, git_worktrees_enabled,
+                        extended_scrollback
                  FROM app_state WHERE id = 1",
                 [],
                 |row| {
@@ -1562,6 +1583,7 @@ impl SqliteStore {
                         row.get::<_, i64>(2)?,
                         row.get::<_, i64>(3)?,
                         row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
                     ))
                 },
             )
@@ -1572,6 +1594,7 @@ impl SqliteStore {
             desktop_notifications_enabled,
             restore_workspace,
             git_worktrees_enabled,
+            extended_scrollback,
         )) = stored
         else {
             return Ok(AppSettings::default());
@@ -1585,6 +1608,7 @@ impl SqliteStore {
             )?,
             restore_workspace_on_startup: setting_bool(restore_workspace, "startup restore")?,
             git_worktrees_enabled: setting_bool(git_worktrees_enabled, "Git worktrees")?,
+            extended_scrollback: setting_bool(extended_scrollback, "extended scrollback")?,
         })
     }
 
@@ -1592,20 +1616,22 @@ impl SqliteStore {
         self.connection.execute(
             "INSERT INTO app_state
                  (id, theme, in_app_notices_enabled, desktop_notifications_enabled,
-                  restore_workspace_on_startup, git_worktrees_enabled)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5)
+                  restore_workspace_on_startup, git_worktrees_enabled, extended_scrollback)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET
                  theme = excluded.theme,
                  in_app_notices_enabled = excluded.in_app_notices_enabled,
                  desktop_notifications_enabled = excluded.desktop_notifications_enabled,
                  restore_workspace_on_startup = excluded.restore_workspace_on_startup,
-                 git_worktrees_enabled = excluded.git_worktrees_enabled",
+                 git_worktrees_enabled = excluded.git_worktrees_enabled,
+                 extended_scrollback = excluded.extended_scrollback",
             params![
                 settings.theme.as_str(),
                 settings.in_app_notices_enabled as i64,
                 settings.desktop_notifications_enabled as i64,
                 settings.restore_workspace_on_startup as i64,
-                settings.git_worktrees_enabled as i64
+                settings.git_worktrees_enabled as i64,
+                settings.extended_scrollback as i64
             ],
         )?;
         Ok(())
@@ -2308,6 +2334,8 @@ struct ManagedSession {
 pub struct SessionManager {
     next_id: u64,
     sessions: HashMap<u64, ManagedSession>,
+    /// Scrollback capacity for sessions launched from now on.
+    scrollback_capacity: usize,
 }
 
 impl Default for SessionManager {
@@ -2315,6 +2343,7 @@ impl Default for SessionManager {
         Self {
             next_id: 1,
             sessions: HashMap::new(),
+            scrollback_capacity: 1_000,
         }
     }
 }
@@ -2322,6 +2351,18 @@ impl Default for SessionManager {
 impl SessionManager {
     pub fn launch(&mut self, metadata: SessionMetadata) -> Result<u64> {
         self.launch_with_waiting_patterns(metadata, Vec::new())
+    }
+
+    /// The scrollback capacity sessions launched from now on get.
+    pub fn scrollback_capacity(&self) -> usize {
+        self.scrollback_capacity
+    }
+
+    /// Sets the scrollback capacity sessions launched from now on get.
+    /// Existing sessions keep what they were created with: the parser owns its
+    /// buffer from birth.
+    pub fn set_scrollback_capacity(&mut self, lines: usize) {
+        self.scrollback_capacity = lines.max(100);
     }
 
     pub fn launch_with_waiting_patterns(
@@ -2347,7 +2388,11 @@ impl SessionManager {
                 metadata,
                 pty,
                 status: SessionStatusTracker::new(waiting_patterns, Instant::now()),
-                terminal: vt100::Parser::new(dimension(24), dimension(100), 1_000),
+                terminal: vt100::Parser::new(
+                    dimension(24),
+                    dimension(100),
+                    self.scrollback_capacity,
+                ),
             },
         );
         Ok(id)
@@ -3549,6 +3594,7 @@ version_check = ["--version"]
             .upsert_into(
                 "local",
                 AgentDefinition {
+                    readonly_args: Vec::new(),
                     name: "Local shell".into(),
                     executable: "cmd.exe".into(),
                     enabled: true,
@@ -3586,6 +3632,7 @@ version_check = ["--version"]
         let before = std::fs::read_to_string(&path).unwrap();
         for bad in [
             AgentDefinition {
+                readonly_args: Vec::new(),
                 name: String::new(),
                 executable: "cmd.exe".into(),
                 enabled: true,
@@ -3594,6 +3641,7 @@ version_check = ["--version"]
                 waiting_for_input: vec![],
             },
             AgentDefinition {
+                readonly_args: Vec::new(),
                 name: "No command".into(),
                 executable: "  ".into(),
                 enabled: true,
@@ -3891,6 +3939,43 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
     }
 
     #[test]
+    fn readonly_args_round_trip_through_the_registry() {
+        let text = "[agents.probe]
+name = \"Probe\"
+executable = \"sh\"
+readonly_args = [\"--sandbox\", \"--no-write\"]
+";
+        let registry = AgentRegistry::parse(text).unwrap();
+        let (_, agent) = &registry.agents[0];
+        assert_eq!(agent.readonly_args.len(), 2);
+        assert_eq!(agent.readonly_args[0], "--sandbox");
+        // Round-trips through the serializer too.
+        let path =
+            std::env::temp_dir().join(format!("ucal-readonly-args-{}.toml", std::process::id()));
+        registry.save_to(&path).unwrap();
+        let rendered = std::fs::read_to_string(&path).unwrap();
+        assert!(rendered.contains("readonly_args"), "{rendered}");
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn scrollback_capacity_is_honored_for_new_sessions() {
+        let mut manager = SessionManager::default();
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: "echo".into(),
+            args: Vec::new(),
+            worktree: None,
+        };
+        manager.set_scrollback_capacity(5_000);
+        let id = manager
+            .launch_with_waiting_patterns(metadata.clone(), Vec::new())
+            .unwrap();
+        assert_eq!(manager.scrollback_capacity(), 5_000);
+        manager.stop(id).ok();
+    }
+
+    #[test]
     fn claude_usage_is_deduplicated_per_api_call() {
         let dir = std::env::temp_dir().join(format!("ucal-usage-{}", std::process::id()));
         let project = dir.join("D--projects-ucal");
@@ -3947,6 +4032,7 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         let agents = vec![(
             "claude".to_string(),
             AgentDefinition {
+                readonly_args: Vec::new(),
                 name: "Claude Code".into(),
                 executable: "claude".into(),
                 enabled: true,
@@ -4146,6 +4232,7 @@ all green",
         let _ = std::fs::remove_file(&path);
         let settings = AppSettings {
             theme: ThemePreference::Light,
+            extended_scrollback: true,
             in_app_notices_enabled: false,
             desktop_notifications_enabled: true,
             restore_workspace_on_startup: false,

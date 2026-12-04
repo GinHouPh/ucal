@@ -47,15 +47,19 @@ exist: there is no collector and terminal content is never captured.
   broadcast to selected sessions, per-session status (`running`, `idle`,
   `needs input`, `exited`, `interrupted`), and restore after a restart — killed
   sessions reopen as *interrupted* and relaunch from their stored metadata.
-- **Terminal surface**: cell-accurate grid with colours and cursor, 1000 lines
-  of scrollback (wheel scrolls a tile when the CLI has not taken the mouse; a
-  keystroke returns to live), keyboard/paste/copy and mouse-report translation.
+- **Terminal surface**: cell-accurate grid with colours and cursor, 1000
+  lines of scrollback (5000 with the Extended scrollback preference; wheel
+  scrolls a tile when the CLI has not taken the mouse; a keystroke returns to
+  live), keyboard/paste/copy and mouse-report translation.
 - **Agents**: registry in `agents.toml` with atomic validated writes, version
   checks, enable/disable, and renaming that moves referencing profiles with it.
 - **Profiles**: reusable launch presets with extra argv, a project override,
   git-worktree isolation, and environment variables whose values live only in
   the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service).
-  A declaration without a value refuses the launch by name.
+  A declaration without a value refuses the launch by name. A read-only
+  profile appends the agent's `readonly_args` (declared per adapter in
+  `agents.toml`) to the launch and marks the tile READ-ONLY; agents without
+  that argv keep the flag advisory.
 - **Projects**: SQLite-backed workspaces with pinning and validation.
 - **Activity**: persisted event feed with type/project/search filters and JSON
   export.
@@ -117,10 +121,8 @@ Workspace layout:
 See the implementation-status table in the
 [PRD](UCAL%20PRD%20Universal%20CLI%20Agent%20Launcher.md) for the honest list:
 what the live engine does, what stays prototype-only, and what is deliberately
-not built. The short version: everything above is wired to real sessions; the
-`worktree`/`readonly` profile flags are stored but advisory only, scrollback is
-bounded at 1000 lines, and terminal tiles keep the dark palette in the light
-theme.
+not built. The short version: everything above is wired to real sessions;
+terminal tiles keep the dark palette in the light theme.
 
 Secrets never touch SQLite, `agents.toml`, logs or notifications. Agents run
 with your own permissions; UCAL never escalates them.

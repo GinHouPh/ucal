@@ -124,6 +124,7 @@ impl MockEngine {
         self.sessions.insert(
             0,
             Session {
+                read_only: false,
                 transcript_hit: false,
                 id: id.clone(),
                 agent: agent.to_string(),
@@ -250,6 +251,7 @@ impl Engine for MockEngine {
                 self.sessions.insert(
                     0,
                     Session {
+                        read_only: false,
                         transcript_hit: false,
                         id: id.clone(),
                         agent: agent.clone(),
@@ -971,6 +973,7 @@ fn style(foreground: Option<eframe::egui::Color32>, bold: bool) -> TerminalCell 
 fn seed_sessions() -> Vec<Session> {
     vec![
         Session {
+            read_only: false,
             transcript_hit: false,
             id: "s1".into(),
             agent: "claude".into(),
@@ -986,6 +989,7 @@ fn seed_sessions() -> Vec<Session> {
             worktree: None,
         },
         Session {
+            read_only: false,
             transcript_hit: false,
             id: "s2".into(),
             agent: "codex".into(),
@@ -1001,6 +1005,7 @@ fn seed_sessions() -> Vec<Session> {
             worktree: None,
         },
         Session {
+            read_only: false,
             transcript_hit: false,
             id: "s3".into(),
             agent: "gemini".into(),
@@ -1016,6 +1021,7 @@ fn seed_sessions() -> Vec<Session> {
             worktree: None,
         },
         Session {
+            read_only: false,
             transcript_hit: false,
             id: "s4".into(),
             agent: "aider".into(),
