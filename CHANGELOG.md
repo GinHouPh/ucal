@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Codex CLI usage adapter (F13): the Usage panel now also reads Codex's own
+  rollout files under `~/.codex/sessions`, preferring the per-response
+  `token_usage_record` lines (deduplicated by `response_id`, since a resumed
+  thread replays its ancestor's records) and falling back to the last
+  cumulative `token_count` snapshot per thread — a running total that is
+  never summed. Codex exposes no cost, so its rows say so.
+
 ## 0.5.1 — 2026-12-05
 
 ### Added

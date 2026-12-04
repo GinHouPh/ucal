@@ -340,8 +340,240 @@ pub fn collect_claude_usage(projects_dir: &std::path::Path) -> Vec<UsageEntry> {
 
 /// Reads usage from every adapter the machine has data for, starting at the
 /// user's home directory.
+/// Reads the usage Codex CLI exposes in its own rollout files under
+/// `<codex_home>/sessions/**/*.jsonl` (one file per thread, one JSON object
+/// per line). Two record shapes carry tokens:
+///
+/// - `token_usage_record` (newer builds): one per model response with a
+///   `payload.response_id`; these are summed per UTC day, deduplicated by
+///   `response_id` because a resumed thread replays its ancestor's records
+///   into the new file.
+/// - `event_msg` with `payload.type == "token_count"`: a running
+///   `info.total_token_usage` snapshot. Never summed — the last snapshot per
+///   thread is the total. Files without any records fall back to this, and
+///   threads sharing a `session_meta.session_id` (a resumed session) keep
+///   only the largest total so the replayed history is not counted twice.
+///
+/// Conventions from Codex's own arithmetic: `cached_input_tokens` sits
+/// *inside* `input_tokens` (so it is reported as the cache-read bucket, not
+/// added on top), and reasoning tokens sit inside `output_tokens`. Codex
+/// exposes no cost, so `cost` stays `None` and the UI says so.
+pub fn collect_codex_usage(codex_home: &std::path::Path) -> Vec<UsageEntry> {
+    // (input, output, cache read, day) for one deduplicated response.
+    type Record = (u64, u64, u64, String);
+    let mut records: std::collections::HashMap<String, Record> = std::collections::HashMap::new();
+    // Last cumulative snapshot per file: (thread id, lineage id, total
+    // input, total output, total cached, day).
+    struct Snapshot {
+        thread: String,
+        lineage: String,
+        input: u64,
+        output: u64,
+        cached: u64,
+        day: String,
+    }
+    let mut snapshots: Vec<Snapshot> = Vec::new();
+    let sessions = codex_home.join("sessions");
+    let Ok(days) = std::fs::read_dir(&sessions) else {
+        return Vec::new();
+    };
+    for year in days.flatten() {
+        let Ok(months) = std::fs::read_dir(year.path()) else {
+            continue;
+        };
+        for month in months.flatten() {
+            let Ok(days_of_month) = std::fs::read_dir(month.path()) else {
+                continue;
+            };
+            for day_of_month in days_of_month.flatten() {
+                let Ok(files) = std::fs::read_dir(day_of_month.path()) else {
+                    continue;
+                };
+                for file in files.flatten() {
+                    let path = file.path();
+                    if path
+                        .extension()
+                        .is_some_and(|extension| extension != "jsonl")
+                    {
+                        continue;
+                    }
+                    let Ok(text) = std::fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    let mut thread = String::new();
+                    let mut lineage = String::new();
+                    let mut file_records = false;
+                    let mut last: Option<(u64, u64, u64, String)> = None;
+                    for line in text.lines() {
+                        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                            continue;
+                        };
+                        let stamp = value
+                            .get("timestamp")
+                            .and_then(|value| value.as_str())
+                            .and_then(|stamp| stamp.get(..10))
+                            .unwrap_or_default()
+                            .to_string();
+                        match value.get("type").and_then(|kind| kind.as_str()) {
+                            Some("session_meta") => {
+                                let payload = value.get("payload").cloned().unwrap_or_default();
+                                thread = payload
+                                    .get("id")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or_default()
+                                    .to_string();
+                                lineage = payload
+                                    .get("session_id")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or(&thread)
+                                    .to_string();
+                            }
+                            Some("token_usage_record") => {
+                                let payload = value.get("payload").cloned().unwrap_or_default();
+                                let Some(response_id) =
+                                    payload.get("response_id").and_then(|value| value.as_str())
+                                else {
+                                    continue;
+                                };
+                                let Some(usage) = payload.get("usage") else {
+                                    continue;
+                                };
+                                let tokens = |field: &str| {
+                                    usage
+                                        .get(field)
+                                        .and_then(|value| value.as_u64())
+                                        .unwrap_or(0)
+                                };
+                                let record = (
+                                    tokens("input_tokens"),
+                                    tokens("output_tokens"),
+                                    tokens("cached_input_tokens"),
+                                    stamp.clone(),
+                                );
+                                file_records = true;
+                                // A replayed response keeps its id; keep the
+                                // first sighting (they report the same call).
+                                records.entry(response_id.to_string()).or_insert(record);
+                            }
+                            Some("event_msg") => {
+                                let payload = value.get("payload").cloned().unwrap_or_default();
+                                if payload.get("type").and_then(|kind| kind.as_str())
+                                    != Some("token_count")
+                                {
+                                    continue;
+                                }
+                                let Some(total) = payload
+                                    .get("info")
+                                    .and_then(|info| info.get("total_token_usage"))
+                                else {
+                                    // Rate-limit-only events carry no usage.
+                                    continue;
+                                };
+                                let tokens = |field: &str| {
+                                    total
+                                        .get(field)
+                                        .and_then(|value| value.as_u64())
+                                        .unwrap_or(0)
+                                };
+                                // Cumulative: the last one wins, never summed.
+                                last = Some((
+                                    tokens("input_tokens"),
+                                    tokens("output_tokens"),
+                                    tokens("cached_input_tokens"),
+                                    stamp,
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if file_records {
+                        continue;
+                    }
+                    if let Some((input, output, cached, day)) = last {
+                        snapshots.push(Snapshot {
+                            thread,
+                            lineage,
+                            input,
+                            output,
+                            cached,
+                            day,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // Snapshot fallback: one figure per thread (the largest last total), then
+    // one per lineage so a resumed thread's replayed history is not counted
+    // twice alongside its ancestor.
+    let mut per_thread: std::collections::HashMap<String, &Snapshot> =
+        std::collections::HashMap::new();
+    for snapshot in &snapshots {
+        let key = if snapshot.thread.is_empty() {
+            snapshot.lineage.clone()
+        } else {
+            snapshot.thread.clone()
+        };
+        match per_thread.get(&key) {
+            Some(existing)
+                if existing.input + existing.output >= snapshot.input + snapshot.output => {}
+            _ => {
+                per_thread.insert(key, snapshot);
+            }
+        }
+    }
+    let mut per_lineage: std::collections::HashMap<String, &Snapshot> =
+        std::collections::HashMap::new();
+    for snapshot in per_thread.values() {
+        match per_lineage.get(&snapshot.lineage) {
+            Some(existing)
+                if existing.input + existing.output >= snapshot.input + snapshot.output => {}
+            _ => {
+                per_lineage.insert(snapshot.lineage.clone(), snapshot);
+            }
+        }
+    }
+    let mut days: std::collections::HashMap<String, (u64, u64, u64)> =
+        std::collections::HashMap::new();
+    let mut fold = |input: u64, output: u64, cached: u64, day: &str| {
+        if day.is_empty() {
+            return;
+        }
+        let entry = days.entry(day.to_string()).or_insert((0, 0, 0));
+        entry.0 += input;
+        entry.1 += output;
+        entry.2 += cached;
+    };
+    for (_, (input, output, cached, day)) in records {
+        fold(input, output, cached, &day);
+    }
+    for snapshot in per_lineage.into_values() {
+        fold(
+            snapshot.input,
+            snapshot.output,
+            snapshot.cached,
+            &snapshot.day,
+        );
+    }
+    let mut entries: Vec<UsageEntry> = days
+        .into_iter()
+        .map(|(day, (input, output, cached))| UsageEntry {
+            agent: "codex".to_string(),
+            day,
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cached,
+            cache_write_tokens: 0,
+            cost: None,
+        })
+        .collect();
+    entries.sort_by(|left, right| right.day.cmp(&left.day));
+    entries
+}
+
 pub fn collect_agent_usage(home: &std::path::Path) -> Vec<UsageEntry> {
     let mut entries = collect_claude_usage(&home.join(".claude").join("projects"));
+    entries.extend(collect_codex_usage(&home.join(".codex")));
     entries.sort_by(|left, right| right.day.cmp(&left.day));
     entries
 }
@@ -3936,6 +4168,124 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         assert_eq!(store.live_layout().unwrap(), LiveLayout::Grid6);
         drop(store);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn codex_records_are_deduplicated_by_response_id() {
+        let home = std::env::temp_dir().join(format!("ucal-codex-{}", std::process::id()));
+        let day = home.join("sessions").join("2026").join("12").join("04");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join("rollout-a.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-04T10:00:00Z","type":"session_meta","payload":{"id":"t1","session_id":"t1"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T10:01:00Z","type":"token_usage_record","payload":{"response_id":"r1","usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":10,"total_tokens":110}}}"#,
+                "\n",
+                // A replay of the same response (resumed thread) must not
+                // count twice.
+                r#"{"timestamp":"2026-12-04T10:02:00Z","type":"token_usage_record","payload":{"response_id":"r1","usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":10,"total_tokens":110}}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T10:03:00Z","type":"token_usage_record","payload":{"response_id":"r2","usage":{"input_tokens":50,"cached_input_tokens":0,"output_tokens":5,"total_tokens":55}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let entries = collect_codex_usage(&home);
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.agent, "codex");
+        assert_eq!(entry.day, "2026-12-04");
+        assert_eq!(entry.input_tokens, 150);
+        assert_eq!(entry.output_tokens, 15);
+        // The cached tokens sit inside the input figure, so they are the
+        // cache-read bucket, never added on top.
+        assert_eq!(entry.cache_read_tokens, 80);
+        assert_eq!(entry.cost, None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn codex_snapshots_take_the_last_total_never_the_sum() {
+        let home = std::env::temp_dir().join(format!("ucal-codex-s{}", std::process::id()));
+        let day = home.join("sessions").join("2026").join("12").join("04");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join("rollout-b.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-04T10:00:00Z","type":"session_meta","payload":{"id":"t2","session_id":"t2"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T10:01:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"output_tokens":100,"cached_input_tokens":900},"last_token_usage":{"input_tokens":1000,"output_tokens":100}}}}"#,
+                "\n",
+                // A rate-limit-only re-emission carries no usage figures.
+                r#"{"timestamp":"2026-12-04T10:02:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":10}}}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T10:03:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":2000,"output_tokens":200,"cached_input_tokens":1800},"last_token_usage":{"input_tokens":1000,"output_tokens":100}}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let entries = collect_codex_usage(&home);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].input_tokens, 2000);
+        assert_eq!(entries[0].output_tokens, 200);
+        assert_eq!(entries[0].cache_read_tokens, 1800);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn codex_resumed_threads_do_not_double_count() {
+        let home = std::env::temp_dir().join(format!("ucal-codex-r{}", std::process::id()));
+        let day = home.join("sessions").join("2026").join("12").join("04");
+        std::fs::create_dir_all(&day).unwrap();
+        // The ancestor thread ends at 1000 input; the resumed rollout replays
+        // that history and continues to 1500. Both share the lineage id.
+        std::fs::write(
+            day.join("rollout-c1.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-04T09:00:00Z","type":"session_meta","payload":{"id":"old","session_id":"lineage"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T09:30:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"output_tokens":100,"cached_input_tokens":0}}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            day.join("rollout-c2.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-04T10:00:00Z","type":"session_meta","payload":{"id":"new","session_id":"lineage"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T10:30:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1500,"output_tokens":150,"cached_input_tokens":0}}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let entries = collect_codex_usage(&home);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].input_tokens, 1500);
+        assert_eq!(entries[0].output_tokens, 150);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn codex_files_without_usage_contribute_nothing() {
+        let home = std::env::temp_dir().join(format!("ucal-codex-e{}", std::process::id()));
+        let day = home.join("sessions").join("2026").join("12").join("04");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(
+            day.join("rollout-d.jsonl"),
+            concat!(
+                r#"{"timestamp":"2026-12-04T10:00:00Z","type":"session_meta","payload":{"id":"t3"}}"#,
+                "\n",
+                r#"{"timestamp":"2026-12-04T10:01:00Z","type":"event_msg","payload":{"type":"task_complete"}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        assert!(collect_codex_usage(&home).is_empty());
+        // And a missing directory is an empty result, not an error.
+        assert!(collect_codex_usage(&std::env::temp_dir().join("ucal-codex-missing")).is_empty());
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]

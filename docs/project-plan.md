@@ -564,6 +564,18 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
+### Unreleased — Codex joins the usage view
+
+The Codex CLI adapter reads `~/.codex/sessions` rollout files the way Codex
+actually writes them: per-response `token_usage_record` lines are summed per
+UTC day and deduplicated by `response_id` (a resumed thread replays its
+ancestor's records into the new file), and older files fall back to the last
+cumulative `token_count` snapshot — a running total that is never summed, with
+threads sharing a lineage keeping only the largest total so replayed history
+is not counted twice. Codex's own arithmetic puts `cached_input_tokens` inside
+`input_tokens`, so the cache-read bucket reports it rather than adding it on
+top. Codex exposes no cost, so its rows say so.
+
 ### 0.5.1 — the last deferrals close
 
 The three items §23 had been carrying all landed. Double-click-to-maximize

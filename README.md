@@ -76,9 +76,10 @@ exist: there is no collector and terminal content is never captured.
   dotfiles, and import one back — secret values never travel; variable names
   are declared and each machine fills its own keychain.
 - **Usage**: per-agent token totals for the last seven days, read from the
-  files the agents themselves write (today, Claude Code's session logs,
-  deduplicated per API call). Costs appear only where an agent exposes them;
-  UCAL never reads terminal content.
+  files the agents themselves write (today Claude Code's session logs and
+  Codex CLI's rollout files, each deduplicated the way that agent actually
+  writes them). Costs appear only where an agent exposes them; UCAL never
+  reads terminal content.
 - **Desktop notifications**: an OS toast on *needs input* / *exited* transitions,
   independent of the in-app notice.
 - **Themes**: the prototype's dark palette plus a light counterpart, switched
