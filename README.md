@@ -59,6 +59,19 @@ exist: there is no collector and terminal content is never captured.
 - **Projects**: SQLite-backed workspaces with pinning and validation.
 - **Activity**: persisted event feed with type/project/search filters and JSON
   export.
+- **Command palette**: Ctrl+K (or the header search pill) opens a
+  type-to-filter palette over navigation, launches, profiles and workspace
+  utilities; arrow keys select, Enter runs.
+- **Transcripts**: a maximized session tile exports the whole terminal history
+  to a text file, and when a session exits its history is filed so the
+  sessions-page search can find it later.
+- **Team config**: export every agent and profile as a TOML file for a repo or
+  dotfiles, and import one back — secret values never travel; variable names
+  are declared and each machine fills its own keychain.
+- **Usage**: per-agent token totals for the last seven days, read from the
+  files the agents themselves write (today, Claude Code's session logs,
+  deduplicated per API call). Costs appear only where an agent exposes them;
+  UCAL never reads terminal content.
 - **Desktop notifications**: an OS toast on *needs input* / *exited* transitions,
   independent of the in-app notice.
 - **Themes**: the prototype's dark palette plus a light counterpart, switched
@@ -68,10 +81,10 @@ exist: there is no collector and terminal content is never captured.
 
 ```console
 cargo build -p ucal-app
-# prototype data:
+# real sessions (the default):
 ./target/debug/ucal-app.exe
-# real sessions:
-UCAL_ENGINE=live ./target/debug/ucal-app.exe
+# the prototype's demo data instead:
+UCAL_ENGINE=prototype ./target/debug/ucal-app.exe
 ```
 
 On first live run UCAL writes `agents.toml` and a SQLite store under the

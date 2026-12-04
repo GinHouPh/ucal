@@ -515,7 +515,56 @@ Tests: 74 app + 42 core. Final state: `cargo fmt --check`, `cargo clippy --works
 --all-targets -- -D warnings`, `cargo test --workspace` all green; the live app starts, renders
 and exits cleanly.
 
-## 22. What is deliberately not done
+## 22. Post-milestone releases (0.3.0 → 0.5.0)
+
+After M9 the plan went into release cadence, driven by dogfooding and the PRD's
+remaining P1/P2 items. Each release kept the three-OS CI matrix, `cargo-deny`
+policy and release binaries green.
+
+### 0.3.0 — the port ships
+
+Custom window chrome replaced the native title bar (drag, double-click
+maximise, custom window buttons, eight invisible resize strips); the sidebar
+became full-height and collapsible, with the collapsed state persisted; the
+live engine became the default so the app opens on the real workspace. Three
+real bugs were fixed along the way: modals opened by clicking a control outside
+their own rect closed themselves on the opening frame (the header search pill
+and top-right launch button had never worked by mouse); a live tile's
+whole-card click handler shadowed its own header buttons, which is why the
+header's Maximize button was dead code; and on Unix the PTY reader's EOF made
+clean exits read as failures.
+
+### 0.4.0 — F11 and F12
+
+The command palette (F11): Ctrl+K opens a type-to-filter palette over
+navigation, launches, profiles and workspace utilities, with keyboard-first
+selection. Profiles gained agent and project-override bindings from the UI,
+validated against the registry and persisted, which is what the palette's
+profile entries launch. Profile cards show the agent and workspace they launch.
+Transcript export (F12): a maximized tile writes the whole terminal history —
+scrollback plus live screen, soft-wrapped rows joined — to a text file, and
+when a session exits its history is filed with its stored row so the
+sessions-page search matches transcript content (F12's search half), with a
+green marker on rows that matched through their transcript.
+
+### 0.5.0 — F13 and F14
+
+Shareable team config (F14): Settings exports every agent and profile as TOML
+next to the registry, with variable names but never values; import merges it —
+new agents join through the validated atomic registry write, existing ones are
+left alone, profiles are upserted by name, and missing variable names are
+declared with empty keychain entries. Usage view (F13): the Overview gains
+per-agent token totals for the last seven days, read from the files the agents
+themselves write (Claude Code's session JSONL, deduplicated per API call — one
+call spans several lines with a growing `output_tokens`, so per-line counting
+over-counts by more than 2x); costs appear only where an agent exposes them.
+
+The README screenshots were re-captured against the current chrome, including a
+real Claude Code session in the live canvas shot.
+
+Tests at 0.5.0: 105 app + 49 core.
+
+## 23. What is deliberately not done
 
 - Light theme (palette unbuilt), worktree/read-only
   profile flags beyond storage (read-only is advisory). Agent ids can now be renamed from the
