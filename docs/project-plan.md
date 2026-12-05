@@ -564,6 +564,18 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
+### Unreleased — Gemini joins, input semantics unify
+
+The Gemini CLI adapter reads `~/.gemini/tmp/*/chats/session-*.json(l)`
+(honouring `GEMINI_DATA_DIR`/`GEMINI_DIR`): `type == "gemini"` messages with
+a `tokens` object count, the cached part reported as the cache-read bucket
+and subtracted from the input figure, thought tokens staying in the output,
+day from the message's UTC timestamp with the session `startTime` as
+fallback. Gemini exposes no cost. The same pass unified input semantics
+across adapters: every input figure now excludes the cached part, so Codex
+rows changed meaning (its rollouts carry cached tokens inside the input
+total) and the panel no longer mixes two conventions.
+
 ### 0.5.2 — Codex joins the usage view
 
 The Codex CLI adapter reads `~/.codex/sessions` rollout files the way Codex

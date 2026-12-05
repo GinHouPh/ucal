@@ -139,7 +139,7 @@ fn usage_panel(app: &AppState, ui: &mut Ui) {
     panel(ui, |ui| {
         panel_head(ui, "Usage", "/ LAST 7 DAYS", |_ui| {});
         if rows.is_empty() {
-            empty(ui, "No usage files found from Claude Code yet.");
+            empty(ui, "No agent usage files found yet.");
         }
         for (index, row) in rows.iter().enumerate() {
             let (name, icon, style) = app

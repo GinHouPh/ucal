@@ -354,10 +354,12 @@ pub fn collect_claude_usage(projects_dir: &std::path::Path) -> Vec<UsageEntry> {
 ///   threads sharing a `session_meta.session_id` (a resumed session) keep
 ///   only the largest total so the replayed history is not counted twice.
 ///
-/// Conventions from Codex's own arithmetic: `cached_input_tokens` sits
-/// *inside* `input_tokens` (so it is reported as the cache-read bucket, not
-/// added on top), and reasoning tokens sit inside `output_tokens`. Codex
-/// exposes no cost, so `cost` stays `None` and the UI says so.
+/// Conventions, kept consistent across the adapters: Codex's
+/// `cached_input_tokens` sits *inside* its `input_tokens`, so — like every
+/// adapter — the input figure here is the non-cached part and the cached
+/// part is the cache-read bucket; reasoning tokens sit inside
+/// `output_tokens` and stay there. Codex exposes no cost, so `cost` stays
+/// `None` and the UI says so.
 pub fn collect_codex_usage(codex_home: &std::path::Path) -> Vec<UsageEntry> {
     // (input, output, cache read, day) for one deduplicated response.
     type Record = (u64, u64, u64, String);
@@ -444,10 +446,11 @@ pub fn collect_codex_usage(codex_home: &std::path::Path) -> Vec<UsageEntry> {
                                         .and_then(|value| value.as_u64())
                                         .unwrap_or(0)
                                 };
+                                let cached = tokens("cached_input_tokens");
                                 let record = (
-                                    tokens("input_tokens"),
+                                    tokens("input_tokens").saturating_sub(cached),
                                     tokens("output_tokens"),
-                                    tokens("cached_input_tokens"),
+                                    cached,
                                     stamp.clone(),
                                 );
                                 file_records = true;
@@ -476,10 +479,11 @@ pub fn collect_codex_usage(codex_home: &std::path::Path) -> Vec<UsageEntry> {
                                         .unwrap_or(0)
                                 };
                                 // Cumulative: the last one wins, never summed.
+                                let cached = tokens("cached_input_tokens");
                                 last = Some((
-                                    tokens("input_tokens"),
+                                    tokens("input_tokens").saturating_sub(cached),
                                     tokens("output_tokens"),
-                                    tokens("cached_input_tokens"),
+                                    cached,
                                     stamp,
                                 ));
                             }
@@ -571,9 +575,134 @@ pub fn collect_codex_usage(codex_home: &std::path::Path) -> Vec<UsageEntry> {
     entries
 }
 
+/// Reads the usage Gemini CLI exposes in its own session files under
+/// `<gemini_dir>/tmp/<project hash>/chats/session-*.json(l)`. Two shapes
+/// exist: a single JSON session object with a `messages` array, and a JSONL
+/// variant with the session metadata as the first line and message lines
+/// after it (`$set` lines are internal state, not messages). Only messages
+/// of `type == "gemini"` that carry a `tokens` object count.
+///
+/// Mapping, from Gemini's own arithmetic (corroborated across independent
+/// readers of this format): `tokens.input` *includes* `tokens.cached`, so the
+/// cached part is reported as the cache-read bucket and subtracted from the
+/// input figure rather than counted twice; `tokens.thoughts` are part of the
+/// output and stay in it. The day comes from the message's UTC timestamp,
+/// falling back to the session's `startTime`. Gemini exposes no cost in these
+/// files, so `cost` stays `None` and the UI says so.
+pub fn collect_gemini_usage(gemini_dir: &std::path::Path) -> Vec<UsageEntry> {
+    // (input, output, cache read, day) per UTC day.
+    let mut days: std::collections::HashMap<String, (u64, u64, u64)> =
+        std::collections::HashMap::new();
+    let tmp = gemini_dir.join("tmp");
+    let Ok(projects) = std::fs::read_dir(&tmp) else {
+        return Vec::new();
+    };
+    for project in projects.flatten() {
+        let Ok(chats) = std::fs::read_dir(project.path().join("chats")) else {
+            continue;
+        };
+        for file in chats.flatten() {
+            let path = file.path();
+            let extension = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.to_ascii_lowercase());
+            let is_session = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("session-"));
+            if !is_session || !matches!(extension.as_deref(), Some("json" | "jsonl")) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            // One pass handles both shapes: a JSONL file yields one JSON
+            // object per line, a JSON file exactly one (the whole document).
+            let documents = if extension.as_deref() == Some("jsonl") {
+                text.lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .collect::<Vec<_>>()
+            } else {
+                serde_json::from_str::<serde_json::Value>(&text)
+                    .map(|value| vec![value])
+                    .unwrap_or_default()
+            };
+            for value in documents {
+                if value.get("$set").is_some() {
+                    continue;
+                }
+                let session_start = value
+                    .get("startTime")
+                    .and_then(|value| value.as_str())
+                    .and_then(|stamp| stamp.get(..10))
+                    .unwrap_or_default()
+                    .to_string();
+                // A JSON session wraps its messages in an array; a JSONL
+                // message line *is* the message.
+                let messages = match value.get("messages").and_then(|m| m.as_array()) {
+                    Some(messages) => messages.clone(),
+                    None => vec![value.clone()],
+                };
+                for message in messages {
+                    if message.get("type").and_then(|kind| kind.as_str()) != Some("gemini") {
+                        continue;
+                    }
+                    let Some(tokens) = message.get("tokens") else {
+                        continue;
+                    };
+                    let field = |name: &str| {
+                        tokens
+                            .get(name)
+                            .and_then(|value| value.as_u64())
+                            .unwrap_or(0)
+                    };
+                    let cached = field("cached");
+                    let input = field("input").saturating_sub(cached);
+                    let output = field("output") + field("thoughts");
+                    let day = message
+                        .get("timestamp")
+                        .and_then(|value| value.as_str())
+                        .and_then(|stamp| stamp.get(..10))
+                        .map(|stamp| stamp.to_string())
+                        .filter(|day| !day.is_empty())
+                        .unwrap_or_else(|| session_start.clone());
+                    if day.is_empty() {
+                        continue;
+                    }
+                    let entry = days.entry(day).or_insert((0, 0, 0));
+                    entry.0 += input;
+                    entry.1 += output;
+                    entry.2 += cached;
+                }
+            }
+        }
+    }
+    let mut entries: Vec<UsageEntry> = days
+        .into_iter()
+        .map(|(day, (input, output, cached))| UsageEntry {
+            agent: "gemini".to_string(),
+            day,
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cached,
+            cache_write_tokens: 0,
+            cost: None,
+        })
+        .collect();
+    entries.sort_by(|left, right| right.day.cmp(&left.day));
+    entries
+}
+
 pub fn collect_agent_usage(home: &std::path::Path) -> Vec<UsageEntry> {
     let mut entries = collect_claude_usage(&home.join(".claude").join("projects"));
     entries.extend(collect_codex_usage(&home.join(".codex")));
+    // Gemini honours GEMINI_DATA_DIR / GEMINI_DIR for its data root.
+    let gemini_dir = std::env::var("GEMINI_DATA_DIR")
+        .or_else(|_| std::env::var("GEMINI_DIR"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| home.join(".gemini"));
+    entries.extend(collect_gemini_usage(&gemini_dir));
     entries.sort_by(|left, right| right.day.cmp(&left.day));
     entries
 }
@@ -4171,6 +4300,91 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
     }
 
     #[test]
+    fn gemini_json_sessions_map_tokens_the_way_gemini_counts_them() {
+        let home = std::env::temp_dir().join(format!("ucal-gem-{}", std::process::id()));
+        let chats = home.join("tmp").join("hash1").join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(
+            chats.join("session-abc.json"),
+            r#"{
+  "sessionId": "s1",
+  "startTime": "2026-12-04T18:00:00.000Z",
+  "messages": [
+    {"id": "u1", "type": "user", "content": "hi"},
+    {"id": "g1", "type": "gemini", "timestamp": "2026-12-04T18:00:10.000Z",
+     "model": "gemini-2.5-pro",
+     "tokens": {"input": 120, "output": 30, "cached": 20, "thoughts": 5, "total": 125}},
+    {"id": "g2", "type": "gemini", "timestamp": "2026-12-04T18:00:30.000Z",
+     "model": "gemini-2.5-flash",
+     "tokens": {"input": 60, "output": 10, "cached": 0}}
+  ]
+}"#,
+        )
+        .unwrap();
+        let entries = collect_gemini_usage(&home);
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.agent, "gemini");
+        assert_eq!(entry.day, "2026-12-04");
+        // Gemini's input includes the cached part; the cached part becomes
+        // the cache-read bucket, not a second count of the same tokens.
+        assert_eq!(entry.input_tokens, 160);
+        assert_eq!(entry.output_tokens, 45);
+        assert_eq!(entry.cache_read_tokens, 20);
+        assert_eq!(entry.cost, None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn gemini_jsonl_sessions_and_set_lines_are_handled() {
+        let home = std::env::temp_dir().join(format!("ucal-geml-{}", std::process::id()));
+        let chats = home.join("tmp").join("hash2").join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        std::fs::write(
+            chats.join("session-def.jsonl"),
+            concat!(
+                r#"{"sessionId":"s2","startTime":"2026-12-03T20:00:00.000Z"}"#,
+                "\n",
+                r#"{"$set":{"some":"internal state"}}"#,
+                "\n",
+                r#"{"id":"g1","type":"gemini","timestamp":"2026-12-03T20:00:10.000Z","tokens":{"input":100,"output":8,"cached":40}}"#,
+                "\n",
+                // A message without tokens contributes nothing.
+                r#"{"id":"u2","type":"user","content":"go on"}"#,
+                "\n",
+                // The next day's message lands on its own UTC day.
+                r#"{"id":"g2","type":"gemini","timestamp":"2026-12-04T09:00:00.000Z","tokens":{"input":10,"output":2,"cached":0}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let entries = collect_gemini_usage(&home);
+        assert_eq!(entries.len(), 2);
+        // Sorted newest day first.
+        assert_eq!(entries[0].day, "2026-12-04");
+        assert_eq!(entries[0].input_tokens, 10);
+        assert_eq!(entries[1].day, "2026-12-03");
+        assert_eq!(entries[1].input_tokens, 60);
+        assert_eq!(entries[1].output_tokens, 8);
+        assert_eq!(entries[1].cache_read_tokens, 40);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn gemini_missing_directory_and_other_files_are_ignored() {
+        let home = std::env::temp_dir().join(format!("ucal-gemm-{}", std::process::id()));
+        let chats = home.join("tmp").join("hash3").join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        // Only session-* files count; other files and unknown extensions do
+        // not.
+        std::fs::write(chats.join("session-x.yaml"), "not json").unwrap();
+        std::fs::write(chats.join("notes.json"), "{\"messages\": []}").unwrap();
+        assert!(collect_gemini_usage(&home).is_empty());
+        assert!(collect_gemini_usage(&std::env::temp_dir().join("ucal-gem-missing")).is_empty());
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
     fn codex_records_are_deduplicated_by_response_id() {
         let home = std::env::temp_dir().join(format!("ucal-codex-{}", std::process::id()));
         let day = home.join("sessions").join("2026").join("12").join("04");
@@ -4196,10 +4410,11 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         let entry = &entries[0];
         assert_eq!(entry.agent, "codex");
         assert_eq!(entry.day, "2026-12-04");
-        assert_eq!(entry.input_tokens, 150);
+        // The cached tokens sit inside Codex's input figure; this adapter
+        // reports the non-cached part as input and the cached part as the
+        // cache-read bucket, the same split the other adapters use.
+        assert_eq!(entry.input_tokens, 70);
         assert_eq!(entry.output_tokens, 15);
-        // The cached tokens sit inside the input figure, so they are the
-        // cache-read bucket, never added on top.
         assert_eq!(entry.cache_read_tokens, 80);
         assert_eq!(entry.cost, None);
         std::fs::remove_dir_all(&home).ok();
@@ -4227,7 +4442,7 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         .unwrap();
         let entries = collect_codex_usage(&home);
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].input_tokens, 2000);
+        assert_eq!(entries[0].input_tokens, 200);
         assert_eq!(entries[0].output_tokens, 200);
         assert_eq!(entries[0].cache_read_tokens, 1800);
         std::fs::remove_dir_all(&home).ok();
