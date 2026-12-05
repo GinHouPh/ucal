@@ -576,6 +576,15 @@ session's terminal - the rail, top bar and canvas chrome are skipped for
 that mode in the shell - and Esc or the tile's exit button returns to the
 grid; the mode is ephemeral and navigating away clears it.
 
+### Unreleased — density and fullscreen polish
+
+Dogfooding continued: the fullscreen live view had a phantom 36 px strip
+above the tile (the grid still offset below the unpainted controls strip) -
+the tile now owns the canvas outright. The app launches maximized. A
+density pass trims the chubby chrome: sidebar 246 to 218, page padding 25
+to 18, panel padding 13/14 to 10/11, cards 168/198/224 to 148/176/196, and
+the live tile header/footer 41/28 to 34/24 with 8 px gaps.
+
 ### 0.5.5 — aider completes the adapter set
 
 The aider adapter reads `~/.aider/analytics.jsonl`, the opt-in log the

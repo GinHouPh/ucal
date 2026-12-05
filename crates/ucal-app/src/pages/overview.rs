@@ -80,7 +80,7 @@ fn left_column(app: &AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 return;
             }
-            let gap = 10.0;
+            let gap = 8.0;
             let cell = ((ui.available_width() - gap) / 2.0).floor();
             for chunk in sessions.chunks(2) {
                 ui.horizontal_top(|ui| {
@@ -338,7 +338,7 @@ fn quick_launch(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         .collect::<Vec<_>>();
     panel(ui, |ui| {
         panel_head(ui, "Quick launch", "/ NEW SESSION", |_ui| {});
-        pad(ui, 13, 13, |ui| {
+        pad(ui, 10, 10, |ui| {
             let cell = ((ui.available_width() - 7.0) / 2.0).floor();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -391,7 +391,7 @@ fn full_width_button(ui: &mut Ui, label: &str) -> Response {
 fn broadcast(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     panel(ui, |ui| {
         panel_head(ui, "Broadcast prompt", "/ MULTI-AGENT", |_ui| {});
-        pad(ui, 13, 13, |ui| {
+        pad(ui, 10, 10, |ui| {
             text_area(
                 ui,
                 "broadcast-text",

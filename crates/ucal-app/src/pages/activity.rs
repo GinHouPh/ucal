@@ -19,7 +19,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
 
     panel(ui, |ui| {
         panel_head(ui, "Event timeline", "/ LOCAL HISTORY", |_ui| {});
-        crate::widgets::pad(ui, 14, 12, |ui| {
+        crate::widgets::pad(ui, 11, 9, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 input(

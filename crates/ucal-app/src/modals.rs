@@ -168,7 +168,7 @@ fn palette(
                     ui.set_width(480.0);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                    crate::widgets::pad(ui, 14, 12, |ui| {
+                    crate::widgets::pad(ui, 11, 9, |ui| {
                         let field = egui::TextEdit::singleline(query)
                             .hint_text("Type a command or destination…")
                             .desired_width(f32::INFINITY);

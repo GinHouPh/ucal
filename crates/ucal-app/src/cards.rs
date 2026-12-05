@@ -201,7 +201,7 @@ pub fn live_tile(
     rect: Rect,
     actions: &mut Vec<Action>,
 ) {
-    let body_pad = if maximized { 20.0 } else { 12.0 };
+    let body_pad = if maximized { 12.0 } else { 10.0 };
     // The whole-tile click is registered first so the header buttons (added
     // later, and therefore topmost at equal distance) win the hit test.
     let click = ui.interact(
@@ -225,8 +225,8 @@ pub fn live_tile(
         stroke,
         egui::StrokeKind::Inside,
     );
-    let head_height = 41.0;
-    let foot_height = 28.0;
+    let head_height = 34.0;
+    let foot_height = 24.0;
     let head = Rect::from_min_size(rect.min, Vec2::new(rect.width(), head_height));
     ui.painter().rect_filled(
         head,
@@ -240,8 +240,8 @@ pub fn live_tile(
     );
 
     let head_inner = Rect::from_min_max(
-        head.min + Vec2::new(11.0, 10.0),
-        head.max - Vec2::new(11.0, 10.0),
+        head.min + Vec2::new(10.0, 7.0),
+        head.max - Vec2::new(10.0, 7.0),
     );
     ui.scope_builder(UiBuilder::new().max_rect(head_inner), |ui| {
         ui.set_clip_rect(head_inner);
@@ -292,8 +292,8 @@ pub fn live_tile(
         Stroke::new(1.0_f32, LIVE_ACTIVITY_LINE()),
     );
     let foot_inner = Rect::from_min_max(
-        foot.min + Vec2::new(11.0, 8.0),
-        foot.max - Vec2::new(11.0, 8.0),
+        foot.min + Vec2::new(10.0, 6.0),
+        foot.max - Vec2::new(10.0, 6.0),
     );
     ui.scope_builder(UiBuilder::new().max_rect(foot_inner), |ui| {
         ui.set_clip_rect(foot_inner);

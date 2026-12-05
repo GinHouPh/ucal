@@ -35,7 +35,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             &format!("/ {} ADAPTERS", agents.len()),
             |_ui| {},
         );
-        pad(ui, 13, 13, |ui| {
+        pad(ui, 10, 10, |ui| {
             if agents.is_empty() {
                 if crate::widgets::empty_action(
                     ui,
@@ -51,7 +51,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 return;
             }
-            super::card_rows(ui, agents.len(), 198.0, |ui, index, rect| {
+            super::card_rows(ui, agents.len(), 176.0, |ui, index, rect| {
                 agent_card(ui, &agents[index], actions, rect);
             });
         });

@@ -138,8 +138,14 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
 
     let sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
     let padding = if maximized { 0.0 } else { 10.0 };
+    // Fullscreen has no controls strip: the tile owns the canvas outright.
+    let grid_top = if fullscreen {
+        canvas.top() + 1.0
+    } else {
+        controls.bottom()
+    };
     let grid = Rect::from_min_max(
-        egui::pos2(canvas.left() + 1.0 + padding, controls.bottom() + padding),
+        egui::pos2(canvas.left() + 1.0 + padding, grid_top + padding),
         egui::pos2(
             canvas.right() - 1.0 - padding,
             canvas.bottom() - 1.0 - padding,
@@ -163,7 +169,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     } else {
         (app.layout_mode.columns(), app.layout_mode.rows())
     };
-    let gap = 10.0;
+    let gap = 8.0;
     let tile_width = ((grid.width() - gap * (columns as f32 - 1.0)) / columns as f32).floor();
     let tile_height = ((grid.height() - gap * (rows as f32 - 1.0)) / rows as f32).floor();
     for (index, session) in sessions.iter().take(columns * rows).enumerate() {

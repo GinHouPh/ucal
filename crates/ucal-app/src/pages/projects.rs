@@ -30,7 +30,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             &format!("/ {} WORKSPACES", projects.len()),
             |_ui| {},
         );
-        pad(ui, 13, 13, |ui| {
+        pad(ui, 10, 10, |ui| {
             if projects.is_empty() {
                 if crate::widgets::empty_action(
                     ui,
@@ -45,7 +45,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 return;
             }
-            super::card_rows(ui, projects.len(), 168.0, |ui, index, rect| {
+            super::card_rows(ui, projects.len(), 148.0, |ui, index, rect| {
                 project_card(ui, &projects[index], counts[index], actions, rect);
             });
         });

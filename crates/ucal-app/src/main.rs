@@ -123,7 +123,7 @@ impl eframe::App for UcalApp {
         let rail_width = if self.state.sidebar_collapsed {
             70.0
         } else {
-            246.0
+            218.0
         };
         if !fullscreen_live {
             egui::SidePanel::left("ucal-rail")
@@ -165,14 +165,14 @@ impl eframe::App for UcalApp {
                     // window content, edge to edge.
                     pages::live::ui(&mut self.state, ui, &mut actions);
                 } else if self.state.page == Page::Live {
-                    crate::widgets::pad(ui, 14, 10, |ui| {
+                    crate::widgets::pad(ui, 10, 8, |ui| {
                         pages::live::ui(&mut self.state, ui, &mut actions);
                     });
                 } else {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            crate::widgets::pad(ui, 0, 25, |ui| {
+                            crate::widgets::pad(ui, 0, 18, |ui| {
                                 page_area(ui, |ui| match self.state.page {
                                     Page::Overview => {
                                         pages::overview::ui(&mut self.state, ui, &mut actions)
@@ -349,6 +349,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([900.0, 600.0])
+            // The workspace wants the room it can get: start maximized.
+            .with_maximized(true)
             .with_title("UCAL — Universal CLI Agent Launcher")
             // The frame is ours: custom title bar, window buttons and resize
             // edges (see `chrome`).

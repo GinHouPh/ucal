@@ -156,7 +156,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     panel(ui, |ui| {
         panel_head(ui, "Team config", "", |_ui| {});
         if app.is_live() {
-            crate::widgets::pad(ui, 14, 10, |ui| {
+            crate::widgets::pad(ui, 11, 8, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if button(ui, "Export team config", BtnKind::Ghost).clicked() {
