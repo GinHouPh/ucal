@@ -1413,7 +1413,12 @@ impl Engine for LiveEngine {
                 let Some(session) = self.sessions.iter().find(|s| s.view.id == id) else {
                     return Vec::new();
                 };
-                if session.view.status != SessionStatus::Exited {
+                // Interrupted sessions are restored rows whose process is
+                // gone; they relaunch exactly like exited ones.
+                if !matches!(
+                    session.view.status,
+                    SessionStatus::Exited | SessionStatus::Interrupted
+                ) {
                     return Vec::new();
                 }
                 let (agent, project, label) = (
