@@ -18,7 +18,9 @@ pub enum Action {
     Maximize(String),
     RestoreGrid,
     BackOverview,
+    ToggleLiveFullscreen,
     StopOrRestart(String),
+    RemoveProject(String),
     SessionDetails(String),
     DeleteSession(String),
     /// Export a session's terminal history to a text file.
@@ -82,6 +84,7 @@ impl AppState {
             Action::ConfirmModal => self.confirm_modal(),
             Action::FocusSession(id) => {
                 self.selected_session = id;
+                self.live_fullscreen = false;
                 self.page = Page::Overview;
             }
             Action::GoLive(id) => {
@@ -90,6 +93,7 @@ impl AppState {
                     self.selected_project = id;
                 }
                 self.maximized_session = None;
+                self.live_fullscreen = false;
                 // Landing on the canvas focuses the selected tile so typing works
                 // immediately, exactly like clicking it.
                 if let Some(session) = self.snapshot.focused(&self.selected_session) {
@@ -115,9 +119,42 @@ impl AppState {
                 self.focused_tile = Some(id.clone());
                 self.maximized_session = Some(id);
             }
-            Action::RestoreGrid => self.maximized_session = None,
+            Action::RestoreGrid => {
+                self.maximized_session = None;
+                self.live_fullscreen = false;
+            }
+            Action::ToggleLiveFullscreen => {
+                self.live_fullscreen = !self.live_fullscreen;
+                if self.live_fullscreen {
+                    // Fullscreen shows one session: keep the focused one, or
+                    // take the first live session of the canvas.
+                    if self.maximized_session.is_none() {
+                        self.maximized_session = self
+                            .snapshot
+                            .sessions
+                            .iter()
+                            .find(|session| {
+                                session.project == self.live_project && session.status.is_active()
+                            })
+                            .or_else(|| {
+                                self.snapshot
+                                    .sessions
+                                    .iter()
+                                    .find(|session| session.project == self.live_project)
+                            })
+                            .map(|session| session.id.clone());
+                    }
+                    if self.maximized_session.is_none() {
+                        // Nothing to show fullsize: stay in the grid.
+                        self.live_fullscreen = false;
+                    }
+                } else {
+                    self.maximized_session = None;
+                }
+            }
             Action::BackOverview => {
                 self.maximized_session = None;
+                self.live_fullscreen = false;
                 self.page = Page::Overview;
             }
             Action::StopOrRestart(id) => {
@@ -139,6 +176,9 @@ impl AppState {
             }
             Action::DeleteSession(id) => {
                 self.modal = Some(Modal::ConfirmDelete { session: id });
+            }
+            Action::RemoveProject(id) => {
+                self.modal = Some(Modal::ConfirmRemoveProject { id });
             }
             Action::ExportTranscript(id) => {
                 self.dispatch(Command::ExportTranscript { id });
@@ -456,6 +496,9 @@ impl AppState {
             Modal::ConfirmDelete { session } => {
                 self.dispatch(Command::DeleteSession { id: session });
             }
+            Modal::ConfirmRemoveProject { id } => {
+                self.dispatch(Command::RemoveProject { id: id.clone() });
+            }
             Modal::ConfirmCleanup { session } => {
                 self.dispatch(Command::CleanupWorktree { id: session });
             }
@@ -477,6 +520,79 @@ mod tests {
 
     fn app() -> AppState {
         AppState::default()
+    }
+
+    #[test]
+    fn a_project_is_removed_with_confirmation_and_refuses_active_sessions() {
+        let mut app = app();
+        // The prototype seeds running sessions in p1: removal refuses while
+        // any of them is active, by name.
+        app.apply(Action::RemoveProject("p1".into()));
+        assert!(matches!(
+            app.modal,
+            Some(Modal::ConfirmRemoveProject { .. })
+        ));
+        app.apply(Action::ConfirmModal);
+        assert!(
+            app.snapshot.projects.iter().any(|p| p.id == "p1"),
+            "the project survives while a session runs in it"
+        );
+
+        // Stop every active session of the project; then the removal goes
+        // through and the selection that named it is cleaned up.
+        while let Some(active) = app
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| session.project == "p1" && session.status.is_active())
+            .map(|session| session.id.clone())
+        {
+            // The prototype engine stops without a confirmation dialog.
+            app.apply(Action::StopOrRestart(active));
+        }
+        app.selected_project = "p1".into();
+        app.apply(Action::RemoveProject("p1".into()));
+        app.apply(Action::ConfirmModal);
+        assert!(
+            !app.snapshot.projects.iter().any(|p| p.id == "p1"),
+            "the project is gone after confirmation"
+        );
+        assert!(
+            app.snapshot.projects.iter().any(|p| p.id == "p2"),
+            "other projects remain"
+        );
+        assert_ne!(
+            app.selected_project, "p1",
+            "the selection no longer names the removed project"
+        );
+    }
+
+    #[test]
+    fn live_fullscreen_toggles_and_navigating_away_clears_it() {
+        let mut app = app();
+        app.apply(Action::GoLive("p1".into()));
+        assert!(!app.live_fullscreen);
+        app.apply(Action::ToggleLiveFullscreen);
+        assert!(app.live_fullscreen);
+        // Entering fullscreen focuses a session so the tile has content.
+        assert!(app.maximized_session.is_some());
+        // Navigating away clears the mode; coming back is a normal canvas.
+        app.apply(Action::BackOverview);
+        assert!(!app.live_fullscreen);
+        assert!(app.maximized_session.is_none());
+    }
+
+    #[test]
+    fn live_fullscreen_without_sessions_stays_in_the_grid() {
+        let mut app = app();
+        // p2 has no sessions: there is nothing to show fullsize, so the
+        // canvas stays in its grid.
+        app.apply(Action::GoLive("p2".into()));
+        app.apply(Action::ToggleLiveFullscreen);
+        assert!(
+            !app.live_fullscreen,
+            "with no sessions to show, fullscreen does not engage"
+        );
     }
 
     #[test]

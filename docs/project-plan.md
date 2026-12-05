@@ -564,6 +564,18 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
+### Unreleased — dogfooding round one
+
+Two items came straight from using the app. Project removal: the store
+already had `remove_project`; the seam, both engines, a confirmation dialog
+and a per-card Remove button now expose it, with a named refusal while a
+session is active in the project and selection cleanup on removal
+(`ProjectRemoved` crosses the seam). Fullscreen live view: a Fullscreen
+control on the canvas fills the entire window content with the focused
+session's terminal - the rail, top bar and canvas chrome are skipped for
+that mode in the shell - and Esc or the tile's exit button returns to the
+grid; the mode is ephemeral and navigating away clears it.
+
 ### 0.5.5 — aider completes the adapter set
 
 The aider adapter reads `~/.aider/analytics.jsonl`, the opt-in log the

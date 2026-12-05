@@ -660,6 +660,11 @@ pub enum Command {
         id: String,
         pinned: bool,
     },
+    /// Removes a project from the workspace. Sessions launched from it keep
+    /// their rows and history; a project can be added again at any time.
+    RemoveProject {
+        id: String,
+    },
     AddAgent {
         name: String,
         command: String,
@@ -743,6 +748,8 @@ pub enum EngineEvent {
     SessionCreated(String),
     /// A new project record; the UI may select it.
     ProjectCreated(String),
+    /// A project was removed; the UI drops it from its selections.
+    ProjectRemoved(String),
 }
 
 pub trait Engine {

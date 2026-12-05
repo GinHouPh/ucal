@@ -142,6 +142,9 @@ pub fn project_card(
             {
                 actions.push(Action::ProjectPin(project.id.clone()));
             }
+            if button(ui, "Remove", BtnKind::Mini).clicked() {
+                actions.push(Action::RemoveProject(project.id.clone()));
+            }
         });
     });
 }

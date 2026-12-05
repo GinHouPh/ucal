@@ -255,6 +255,12 @@ pub fn live_tile(
             text(ui, session.branch.clone(), mono(9.0), DIM());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if maximized {
+                    if app.live_fullscreen {
+                        if button(ui, "⤢ Exit fullscreen", BtnKind::Mini).clicked() {
+                            actions.push(Action::ToggleLiveFullscreen);
+                        }
+                        ui.add_space(7.0);
+                    }
                     if button(ui, "⇩ Export transcript", BtnKind::Mini).clicked() {
                         actions.push(Action::ExportTranscript(session.id.clone()));
                     }

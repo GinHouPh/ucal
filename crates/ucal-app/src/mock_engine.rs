@@ -391,6 +391,20 @@ impl Engine for MockEngine {
                 }
                 Vec::new()
             }
+            Command::RemoveProject { id } => {
+                // A running session keeps the workspace busy: stop it first.
+                if self
+                    .sessions
+                    .iter()
+                    .any(|session| session.project == id && session.status.is_active())
+                {
+                    return vec![EngineEvent::Error(
+                        "Stop the sessions running in this project first.".into(),
+                    )];
+                }
+                self.projects.retain(|project| project.id != id);
+                vec![EngineEvent::ProjectRemoved(id)]
+            }
             Command::AddAgent {
                 name,
                 command,

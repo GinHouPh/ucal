@@ -137,6 +137,9 @@ pub enum Modal {
     ConfirmDelete {
         session: String,
     },
+    ConfirmRemoveProject {
+        id: String,
+    },
     ConfirmCleanup {
         session: String,
     },
@@ -193,6 +196,7 @@ impl Modal {
             Self::SessionDetails { .. } => "Session details",
             Self::ConfirmStop { .. } => "Stop this session?",
             Self::ConfirmDelete { .. } => "Remove this session?",
+            Self::ConfirmRemoveProject { .. } => "Remove this project?",
             Self::ConfirmCleanup { .. } => "Remove the worktree?",
             Self::ConfirmCleanupAll { .. } => "Remove finished worktrees?",
             Self::ConfirmClearActivity => "Clear the activity history?",
@@ -214,6 +218,7 @@ impl Modal {
             Self::SessionDetails { .. } | Self::Help => "Close",
             Self::ConfirmStop { .. } => "Stop session",
             Self::ConfirmDelete { .. } => "Remove session",
+            Self::ConfirmRemoveProject { .. } => "Remove project",
             Self::ConfirmCleanup { .. } => "Remove worktree",
             Self::ConfirmCleanupAll { .. } => "Remove worktrees",
             Self::ConfirmClearActivity => "Clear history",
@@ -247,6 +252,10 @@ pub struct AppState {
     pub live_project: String,
     pub layout_mode: LayoutMode,
     pub maximized_session: Option<String>,
+    /// Fullscreen view mode: the focused live session fills the whole window
+    /// content (rail and top bar hidden). Ephemeral: Esc or the tile's exit
+    /// button leaves it, and navigating away clears it.
+    pub live_fullscreen: bool,
     pub quick_project: String,
     pub quick_agent: String,
     pub broadcast_text: String,
@@ -292,6 +301,7 @@ impl AppState {
         Self {
             modal_opened_this_frame: false,
             page: Page::Overview,
+            live_fullscreen: false,
             sidebar_collapsed: snapshot.sidebar_collapsed,
             status_filter: "all".into(),
             project_filter: "all".into(),
@@ -612,6 +622,25 @@ impl AppState {
             }
             EngineEvent::SessionCreated(id) => self.selected_session = id.clone(),
             EngineEvent::ProjectCreated(id) => self.selected_project = id.clone(),
+            EngineEvent::ProjectRemoved(id) => {
+                // Drop the removed project from every selection so no view
+                // keeps naming a workspace that is gone.
+                if self.selected_project == *id {
+                    self.selected_project = self
+                        .snapshot
+                        .projects
+                        .first()
+                        .map(|project| project.id.clone())
+                        .unwrap_or_default();
+                }
+                if self.live_project == *id {
+                    self.live_project = self.selected_project.clone();
+                }
+                if self.activity_project == *id {
+                    self.activity_project = "all".into();
+                }
+                self.broadcast_targets.retain(|target| target != id);
+            }
         }
     }
 

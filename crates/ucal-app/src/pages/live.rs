@@ -9,6 +9,7 @@ use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, Vec2};
 
 pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     let maximized = app.maximized_session.is_some();
+    let fullscreen = app.live_fullscreen && maximized;
     // Surface rects are per-frame: they are rebuilt while painting below.
     app.tile_surfaces.clear();
     let projects = app
@@ -21,35 +22,41 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         .map(|mode| (mode.key().to_string(), format!("Layout · {}", mode.label())))
         .collect::<Vec<_>>();
 
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            if button(ui, "+ Launch agent", BtnKind::Primary).clicked() {
-                actions.push(Action::LaunchAgent);
-            }
-            let back = if maximized {
-                "▦ Back to grid"
-            } else {
-                "← Workspace overview"
-            };
-            if button(ui, back, BtnKind::Ghost).clicked() {
-                actions.push(if maximized {
-                    Action::RestoreGrid
-                } else {
-                    Action::BackOverview
-                });
-            }
-            if let Some(value) = select(ui, "live-layout", app.layout_mode.key(), &layouts, 170.0) {
-                if let Some(mode) = LayoutMode::ALL.into_iter().find(|mode| mode.key() == value) {
-                    actions.push(Action::SetLayout(mode));
+    if !fullscreen {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if button(ui, "+ Launch agent", BtnKind::Primary).clicked() {
+                    actions.push(Action::LaunchAgent);
                 }
-            }
-            if let Some(value) = select(ui, "live-project", &app.live_project, &projects, 170.0) {
-                actions.push(Action::SetLiveProject(value));
-            }
+                let back = if maximized {
+                    "▦ Back to grid"
+                } else {
+                    "← Workspace overview"
+                };
+                if button(ui, back, BtnKind::Ghost).clicked() {
+                    actions.push(if maximized {
+                        Action::RestoreGrid
+                    } else {
+                        Action::BackOverview
+                    });
+                }
+                if let Some(value) =
+                    select(ui, "live-layout", app.layout_mode.key(), &layouts, 170.0)
+                {
+                    if let Some(mode) = LayoutMode::ALL.into_iter().find(|mode| mode.key() == value)
+                    {
+                        actions.push(Action::SetLayout(mode));
+                    }
+                }
+                if let Some(value) = select(ui, "live-project", &app.live_project, &projects, 170.0)
+                {
+                    actions.push(Action::SetLiveProject(value));
+                }
+            });
         });
-    });
-    ui.add_space(9.0);
+        ui.add_space(9.0);
+    }
 
     let available = ui.available_rect_before_wrap();
     let canvas = Rect::from_min_size(
@@ -69,55 +76,67 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         egui::pos2(canvas.left() + 1.0, canvas.top() + 1.0),
         Vec2::new(canvas.width() - 2.0, 36.0),
     );
-    ui.painter().rect_filled(controls, 0, LIVE_CONTROLS());
-    ui.painter().hline(
-        controls.x_range(),
-        controls.bottom(),
-        Stroke::new(1.0_f32, LINE()),
-    );
-    let project_name = app.project_name(&app.live_project);
-    let sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
-    let total = app.project_session_count(&app.live_project);
-    let inner = controls.shrink2(Vec2::new(10.0, 8.0));
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(inner)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.set_clip_rect(inner);
-            ui.spacing_mut().item_spacing.x = 7.0;
-            text(ui, "WORKSPACE", mono(9.0), DIM());
-            text(
-                ui,
-                if project_name.is_empty() {
-                    "No project".to_string()
-                } else {
-                    project_name.clone()
-                },
-                semi(10.0),
-                TEXT(),
-            );
-            text(
-                ui,
-                format!("{total} session{}", if total == 1 { "" } else { "s" }),
-                mono(9.0),
-                DIM(),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    if !fullscreen {
+        ui.painter().rect_filled(controls, 0, LIVE_CONTROLS());
+        ui.painter().hline(
+            controls.x_range(),
+            controls.bottom(),
+            Stroke::new(1.0_f32, LINE()),
+        );
+        let project_name = app.project_name(&app.live_project);
+        let total = app.project_session_count(&app.live_project);
+        let inner = controls.shrink2(Vec2::new(10.0, 8.0));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.set_clip_rect(inner);
+                ui.spacing_mut().item_spacing.x = 7.0;
+                text(ui, "WORKSPACE", mono(9.0), DIM());
                 text(
                     ui,
-                    if maximized {
-                        "FOCUSED AGENT".to_string()
+                    if project_name.is_empty() {
+                        "No project".to_string()
                     } else {
-                        app.layout_mode.key().to_uppercase()
+                        project_name.clone()
                     },
+                    semi(10.0),
+                    TEXT(),
+                );
+                text(
+                    ui,
+                    format!("{total} session{}", if total == 1 { "" } else { "s" }),
                     mono(9.0),
                     DIM(),
                 );
-            });
-        },
-    );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    text(
+                        ui,
+                        if maximized {
+                            "FOCUSED AGENT".to_string()
+                        } else {
+                            app.layout_mode.key().to_uppercase()
+                        },
+                        mono(9.0),
+                        DIM(),
+                    );
+                    if total > 0 && !app.live_fullscreen {
+                        ui.add_space(7.0);
+                        if button(ui, "⤢ Fullscreen", BtnKind::Mini).clicked() {
+                            actions.push(Action::ToggleLiveFullscreen);
+                        }
+                    }
+                });
+            },
+        );
+    } else {
+        // Fullscreen renders the tile edge to edge; the exit affordance lives
+        // in the tile header (see cards.rs), so nothing floats above the
+        // terminal here.
+    }
 
+    let sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
     let padding = if maximized { 0.0 } else { 10.0 };
     let grid = Rect::from_min_max(
         egui::pos2(canvas.left() + 1.0 + padding, controls.bottom() + padding),

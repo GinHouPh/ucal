@@ -417,6 +417,20 @@ pub fn body(
                 ),
             );
         }
+        Modal::ConfirmRemoveProject { id } => {
+            let name = app
+                .projects()
+                .iter()
+                .find(|project| project.id == *id)
+                .map(|project| project.name.clone())
+                .unwrap_or_else(|| "this workspace".into());
+            hint(
+                ui,
+                &format!(
+                    "This removes {name} from the workspace. Sessions launched from it keep their rows and history, and the folder on disk is untouched. A project can be added again at any time."
+                ),
+            );
+        }
         Modal::ConfirmCleanup { session } => {
             let path = app
                 .session(session)

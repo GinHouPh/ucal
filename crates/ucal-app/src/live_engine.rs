@@ -1608,6 +1608,28 @@ impl Engine for LiveEngine {
                     Err(error) => vec![EngineEvent::Error(error.to_string())],
                 }
             }
+            Command::RemoveProject { id } => {
+                let Some(stored) = id.trim_start_matches('p').parse::<i64>().ok() else {
+                    return vec![EngineEvent::Error("Unknown project.".into())];
+                };
+                // A running session keeps the workspace busy: stop it first.
+                if self
+                    .sessions
+                    .iter()
+                    .any(|session| session.view.project == id && session.view.status.is_active())
+                {
+                    return vec![EngineEvent::Error(
+                        "Stop the sessions running in this project first.".into(),
+                    )];
+                }
+                match self.store.remove_project(stored) {
+                    Ok(()) => {
+                        self.reload_projects();
+                        vec![EngineEvent::ProjectRemoved(id)]
+                    }
+                    Err(error) => vec![EngineEvent::Error(error.to_string())],
+                }
+            }
             Command::SetSetting { key, value } => {
                 let mut settings = self.store.settings().unwrap_or_default();
                 match key.as_str() {

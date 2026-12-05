@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Project removal: every project card gains a Remove action behind a
+  confirmation dialog that says exactly what happens - the workspace entry
+  goes, sessions keep their rows and history, the folder on disk is
+  untouched, and the project can be added again. Removal refuses by name
+  while a session is still running in the project, and every selection that
+  named it (quick launch, live canvas, activity filter, broadcast targets)
+  is cleaned up.
+- Fullscreen live view: the live canvas gains a Fullscreen control that
+  fills the whole window content with the focused session's terminal - rail,
+  top bar and canvas chrome all give way. Esc or the tile's Exit fullscreen
+  button returns to the grid; navigating away clears the mode.
+
 ## 0.5.4 — 2026-12-05
 
 ### Added

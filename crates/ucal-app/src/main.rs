@@ -93,7 +93,13 @@ impl eframe::App for UcalApp {
             actions.push(Action::GoLive(self.state.live_project.clone()));
         }
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            actions.push(Action::CloseModal);
+            // Fullscreen first: Esc leaves the fullscreen live view before it
+            // looks at dialogs (there rarely is one open in that mode).
+            if self.state.live_fullscreen && self.state.modal.is_none() {
+                actions.push(Action::ToggleLiveFullscreen);
+            } else {
+                actions.push(Action::CloseModal);
+            }
         }
         // Dialogs confirm on Enter; the terminal gets Enter only when no dialog
         // is open (the input pump skips that case).
@@ -113,30 +119,33 @@ impl eframe::App for UcalApp {
 
         // The rail is added first, so it owns the full window height and the
         // title bar starts just after it.
+        let fullscreen_live = self.state.live_fullscreen && self.state.page == Page::Live;
         let rail_width = if self.state.sidebar_collapsed {
             70.0
         } else {
             246.0
         };
-        egui::SidePanel::left("ucal-rail")
-            .exact_width(rail_width)
-            .resizable(false)
-            .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
-            .show(ctx, |ui| {
-                rail::sidebar(&mut self.state, ui, &mut actions);
-            });
+        if !fullscreen_live {
+            egui::SidePanel::left("ucal-rail")
+                .exact_width(rail_width)
+                .resizable(false)
+                .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
+                .show(ctx, |ui| {
+                    rail::sidebar(&mut self.state, ui, &mut actions);
+                });
 
-        egui::TopBottomPanel::top("ucal-top")
-            .exact_height(34.0)
-            .frame(Frame::new().fill(TOP()))
-            .show(ctx, |ui| {
-                top_bar(&mut self.state, ui, &mut actions);
-                ui.painter().hline(
-                    ui.max_rect().x_range(),
-                    ui.max_rect().bottom() - 0.5,
-                    Stroke::new(1.0_f32, LINE()),
-                );
-            });
+            egui::TopBottomPanel::top("ucal-top")
+                .exact_height(34.0)
+                .frame(Frame::new().fill(TOP()))
+                .show(ctx, |ui| {
+                    top_bar(&mut self.state, ui, &mut actions);
+                    ui.painter().hline(
+                        ui.max_rect().x_range(),
+                        ui.max_rect().bottom() - 0.5,
+                        Stroke::new(1.0_f32, LINE()),
+                    );
+                });
+        }
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(BG()))
@@ -151,7 +160,11 @@ impl eframe::App for UcalApp {
                         );
                     });
                 }
-                if self.state.page == Page::Live {
+                if fullscreen_live {
+                    // Fullscreen: the focused session's tile owns the whole
+                    // window content, edge to edge.
+                    pages::live::ui(&mut self.state, ui, &mut actions);
+                } else if self.state.page == Page::Live {
                     crate::widgets::pad(ui, 14, 10, |ui| {
                         pages::live::ui(&mut self.state, ui, &mut actions);
                     });
