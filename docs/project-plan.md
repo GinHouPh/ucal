@@ -515,7 +515,7 @@ Tests: 74 app + 42 core. Final state: `cargo fmt --check`, `cargo clippy --works
 --all-targets -- -D warnings`, `cargo test --workspace` all green; the live app starts, renders
 and exits cleanly.
 
-## 22. Post-milestone releases (0.3.0 → 0.5.2)
+## 22. Post-milestone releases (0.3.0 → 0.5.3)
 
 After M9 the plan went into release cadence, driven by dogfooding and the PRD's
 remaining P1/P2 items. Each release kept the three-OS CI matrix, `cargo-deny`
@@ -564,7 +564,7 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
-### Unreleased — Gemini joins, input semantics unify
+### 0.5.3 — Gemini joins, input semantics unify
 
 The Gemini CLI adapter reads `~/.gemini/tmp/*/chats/session-*.json(l)`
 (honouring `GEMINI_DATA_DIR`/`GEMINI_DIR`): `type == "gemini"` messages with
