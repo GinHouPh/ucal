@@ -45,7 +45,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 }
                 return;
             }
-            super::card_rows(ui, projects.len(), 148.0, |ui, index, rect| {
+            super::card_rows(ui, projects.len(), 158.0, |ui, index, rect| {
                 project_card(ui, &projects[index], counts[index], actions, rect);
             });
         });

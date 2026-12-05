@@ -20,7 +20,7 @@ pub fn card_shell(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui)) {
         Stroke::new(1.0_f32, SESSION_LINE()),
         egui::StrokeKind::Inside,
     );
-    let inner = rect.shrink(14.0);
+    let inner = rect.shrink(10.0);
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(inner)

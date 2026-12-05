@@ -7,7 +7,9 @@
 - A density pass trims the chrome: the sidebar is 218 px instead of 246,
   page and panel padding shrink (25 px page top to 18, cards 13 to 10),
   project/agent/profile cards lose 16-28 px of height, and the live tile's
-  header and footer slim down (41/28 to 34/24) with tighter gaps.
+  header and footer slim down (41/28 to 34/24) with tighter gaps. Card
+  interiors were re-fit after the trim (inset 14 to 10, project cards back
+  to 158 px) so no action row clips at a card's bottom edge.
 
 ### Added
 
