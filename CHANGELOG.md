@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- OpenCode usage adapter (F13): the Usage panel also reads OpenCode's own
+  storage (`~/.local/share/opencode`, honouring `OPENCODE_DATA` and
+  `XDG_DATA_HOME`) — the SQLite database when present (both the current
+  `opencode.db` and the v2 `opencode-next.db` schema, opened read-only),
+  falling back to the legacy `storage/message` JSON tree only when no
+  database file exists so migrated installs are never counted twice. Its
+  `reasoning` tokens fold into the output figure and its own `cost` figure
+  is taken when positive. An unreadable database yields no entries for that
+  refresh rather than an error.
+
+## 0.5.3 — 2026-12-05
+
+### Added
+
+- Gemini CLI usage adapter (F13): the Usage panel also reads Gemini's own
+  session files under `~/.gemini/tmp/*/chats` (both the single-JSON and the
+  JSONL shape), honouring `GEMINI_DATA_DIR`/`GEMINI_DIR`. Gemini's `input`
+  includes its cached tokens, so the cached part is reported as the
+  cache-read bucket and subtracted from the input figure; thought tokens
+  stay part of the output. Gemini exposes no cost, so its rows say so.
+
+### Changed
+
+- Usage figures are now consistent across agents: every adapter reports the
+  input figure *without* the cached part (the cached part is the separate
+  cache-read bucket). Codex CLI's rollout files carry the cached tokens
+  inside their input total, so its rows change meaning: 0.5.2 counted a
+  Codex session's 35M cached reads inside "in"; 0.5.3 shows them under
+  "cache reads" and "in" carries only the non-cached prompt tokens.
+
 ## 0.5.2 — 2026-12-05
 
 ### Added

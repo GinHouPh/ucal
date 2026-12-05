@@ -564,6 +564,20 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
+### Unreleased — OpenCode joins the usage view
+
+The OpenCode adapter reads the agent's own storage with the database
+preferred: `opencode.db` and the v2 `opencode-next.db` are opened read-only
+(`mode=ro`, so the running CLI keeps its WAL lock), the legacy
+`storage/message` JSON tree is read only when no database file exists so a
+migrated install is never counted twice, and an unreadable database yields
+no entries for that refresh rather than an error — the 60 s usage refresh
+simply retries. OpenCode decomposes its own tokens (`input` excludes the
+cache reads, `reasoning` is separate and billed at the output rate), so the
+adapter folds reasoning into output and takes OpenCode's `cost` figure only
+when it is positive; a zero cost (subscription, local models) stays "no cost
+exposed".
+
 ### 0.5.3 — Gemini joins, input semantics unify
 
 The Gemini CLI adapter reads `~/.gemini/tmp/*/chats/session-*.json(l)`

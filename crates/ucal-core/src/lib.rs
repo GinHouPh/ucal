@@ -694,6 +694,196 @@ pub fn collect_gemini_usage(gemini_dir: &std::path::Path) -> Vec<UsageEntry> {
     entries
 }
 
+/// Reads the usage OpenCode exposes in its own storage under
+/// `<data_dir>` (normally `~/.local/share/opencode`, honouring
+/// `OPENCODE_DATA` and `XDG_DATA_HOME`). Two generations exist:
+///
+/// - Current (≥1.2): a SQLite database — `opencode.db`, or
+///   `opencode-next.db` for the v2 schema — whose `message` rows carry the
+///   assistant message JSON in `data`: `tokens{input, output, reasoning,
+///   cache{read, write}}`, `time{created, completed}` (unix milliseconds)
+///   and OpenCode's own `cost` figure.
+/// - Legacy: a JSON tree under `storage/message/<session>/*.json` with the
+///   same message shape.
+///
+/// The database is preferred when present (a migrated install keeps both,
+/// and reading both would double-count); the JSON tree is read only when no
+/// database file exists. Read-only access: the owning CLI may hold the
+/// database open, and an unreadable database yields no entries rather than
+/// an error — the usage view simply retries on its next refresh.
+///
+/// Token conventions: OpenCode already decomposes the counts — its `input`
+/// excludes the cached reads (the same convention as the other adapters),
+/// `reasoning` is separate from `output` and billed at the output rate, so
+/// reasoning is folded into the output figure here. A `cost` is taken only
+/// when OpenCode reports a positive figure; zero means no cost was exposed.
+pub fn collect_opencode_usage(data_dir: &std::path::Path) -> Vec<UsageEntry> {
+    let mut days: std::collections::HashMap<String, (u64, u64, u64, u64, Option<f64>)> =
+        std::collections::HashMap::new();
+    // Returns (input, output, cache read, cache write, cost, day).
+    let fold =
+        |message: &serde_json::Value,
+         created_ms: Option<u64>,
+         days: &mut std::collections::HashMap<String, (u64, u64, u64, u64, Option<f64>)>| {
+            let Some(tokens) = message.get("tokens") else {
+                return;
+            };
+            let field = |name: &str| {
+                tokens
+                    .get(name)
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0)
+            };
+            let cache = tokens.get("cache").cloned().unwrap_or_default();
+            let cache_read = cache
+                .get("read")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let cache_write = cache
+                .get("write")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0);
+            let cost = message
+                .get("cost")
+                .and_then(|value| value.as_f64())
+                .filter(|cost| *cost > 0.0);
+            let day = created_ms
+                .map(|ms| utc_day_from_millis(ms as i64))
+                .unwrap_or_default();
+            if day.is_empty() {
+                return;
+            }
+            let entry = days.entry(day).or_insert((0, 0, 0, 0, None));
+            entry.0 += field("input");
+            entry.1 += field("output") + field("reasoning");
+            entry.2 += cache_read;
+            entry.3 += cache_write;
+            if let Some(cost) = cost {
+                entry.4 = Some(entry.4.unwrap_or(0.0) + cost);
+            }
+        };
+    // One assistant message JSON, either straight from the JSON tree or from
+    // a database `data` column.
+    let database = ["opencode.db", "opencode-next.db"]
+        .iter()
+        .map(|name| data_dir.join(name))
+        .find(|path| path.is_file());
+    if let Some(path) = database {
+        let uri = format!("file:{}?mode=ro", path.to_string_lossy().replace('\\', "/"));
+        let Ok(connection) = Connection::open_with_flags(
+            &uri,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                | rusqlite::OpenFlags::SQLITE_OPEN_URI
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            return Vec::new();
+        };
+        // v2 renamed the table and moves the role into a `type` column; the
+        // message JSON nests the model under `model` — the fold only needs
+        // `tokens`/`cost`, which both shapes share.
+        let schema: Option<String> = connection
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'table'
+                 AND name IN ('message', 'session_message') LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let sql = match schema.as_deref() {
+            Some("session_message") => {
+                "SELECT time_created, data FROM session_message
+                 WHERE type = 'assistant'"
+            }
+            _ => {
+                "SELECT time_created, data FROM message
+                 WHERE json_extract(data, '$.role') = 'assistant'"
+            }
+        };
+        let Ok(mut statement) = connection.prepare(sql) else {
+            return Vec::new();
+        };
+        let mut rows = match statement.query([]) {
+            Ok(rows) => rows,
+            Err(_) => return Vec::new(),
+        };
+        while let Ok(Some(row)) = rows.next() {
+            let created: Option<i64> = row.get(0).ok();
+            let data: String = match row.get(1) {
+                Ok(data) => data,
+                Err(_) => continue,
+            };
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&data) else {
+                continue;
+            };
+            fold(&message, created.map(|ms| ms.max(0) as u64), &mut days);
+        }
+    } else {
+        let Ok(sessions) = std::fs::read_dir(data_dir.join("storage").join("message")) else {
+            return Vec::new();
+        };
+        for session in sessions.flatten() {
+            let Ok(files) = std::fs::read_dir(session.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension != "json")
+                {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                let created = message
+                    .get("time")
+                    .and_then(|time| time.get("created"))
+                    .and_then(|value| value.as_u64());
+                fold(&message, created, &mut days);
+            }
+        }
+    }
+    let mut entries: Vec<UsageEntry> = days
+        .into_iter()
+        .map(
+            |(day, (input, output, cache_read, cache_write, cost))| UsageEntry {
+                agent: "opencode".to_string(),
+                day,
+                input_tokens: input,
+                output_tokens: output,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: cache_write,
+                cost,
+            },
+        )
+        .collect();
+    entries.sort_by(|left, right| right.day.cmp(&left.day));
+    entries
+}
+
+/// The UTC `YYYY-MM-DD` day for a unix timestamp in milliseconds (Howard
+/// Hinnant's civil-from-days, the same arithmetic the UI's usage window
+/// uses).
+fn utc_day_from_millis(millis: i64) -> String {
+    let days = millis.div_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
+}
+
 pub fn collect_agent_usage(home: &std::path::Path) -> Vec<UsageEntry> {
     let mut entries = collect_claude_usage(&home.join(".claude").join("projects"));
     entries.extend(collect_codex_usage(&home.join(".codex")));
@@ -703,6 +893,16 @@ pub fn collect_agent_usage(home: &std::path::Path) -> Vec<UsageEntry> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| home.join(".gemini"));
     entries.extend(collect_gemini_usage(&gemini_dir));
+    // OpenCode stores under the XDG data root on every platform, with
+    // OPENCODE_DATA overriding the whole directory.
+    let opencode_dir = std::env::var("OPENCODE_DATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::var("XDG_DATA_HOME")
+                .map(|root| std::path::PathBuf::from(root).join("opencode"))
+                .unwrap_or_else(|_| home.join(".local").join("share").join("opencode"))
+        });
+    entries.extend(collect_opencode_usage(&opencode_dir));
     entries.sort_by(|left, right| right.day.cmp(&left.day));
     entries
 }
@@ -4382,6 +4582,116 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         assert!(collect_gemini_usage(&home).is_empty());
         assert!(collect_gemini_usage(&std::env::temp_dir().join("ucal-gem-missing")).is_empty());
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn opencode_database_is_preferred_and_tokens_are_folded() {
+        let dir = std::env::temp_dir().join(format!("ucal-oc-db-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let connection = Connection::open(dir.join("opencode.db")).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT,
+                                        time_created INTEGER, data TEXT);
+                 CREATE TABLE session (id TEXT PRIMARY KEY);",
+            )
+            .unwrap();
+        // One assistant message with the documented shape; created is unix
+        // milliseconds. Cached reads sit outside input; reasoning sits
+        // outside output and folds into it.
+        let data = r#"{"role":"assistant","tokens":{"input":100,"output":20,
+                      "reasoning":5,"cache":{"read":300,"write":7}},
+                      "modelID":"gemini-2.5-pro","providerID":"google",
+                      "cost":0.42,"time":{"created":1764861600000}}"#;
+        connection
+            .execute(
+                "INSERT INTO message VALUES ('m1', 's1', 1764861600000, ?1)",
+                params![data],
+            )
+            .unwrap();
+        // A user message and a costless (subscription) assistant message.
+        connection
+            .execute(
+                "INSERT INTO message VALUES ('m2', 's1', 1764861601000, ?1)",
+                params![r#"{"role":"user","time":{"created":1764861601000}}"#],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO message VALUES ('m3', 's1', 1764861602000, ?1)",
+                params![
+                    r#"{"role":"assistant","tokens":{"input":10,"output":2,
+                             "reasoning":0,"cache":{"read":0,"write":0}},
+                             "cost":0,"time":{"created":1764861602000}}"#
+                ],
+            )
+            .unwrap();
+        let entries = collect_opencode_usage(&dir);
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.agent, "opencode");
+        assert_eq!(entry.day, "2025-12-04");
+        assert_eq!(entry.input_tokens, 110);
+        assert_eq!(entry.output_tokens, 27);
+        assert_eq!(entry.cache_read_tokens, 300);
+        assert_eq!(entry.cache_write_tokens, 7);
+        // OpenCode's own cost is taken; the zero (subscription) cost is not
+        // invented into a number.
+        assert_eq!(entry.cost, Some(0.42));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opencode_legacy_json_tree_is_read_when_no_database_exists() {
+        let dir = std::env::temp_dir().join(format!("ucal-oc-json-{}", std::process::id()));
+        let messages = dir.join("storage").join("message").join("ses_1");
+        std::fs::create_dir_all(&messages).unwrap();
+        std::fs::write(
+            messages.join("msg_1.json"),
+            r#"{"role":"assistant","tokens":{"input":50,"output":4,
+                "reasoning":1,"cache":{"read":10,"write":0}},
+                "cost":0.11,"time":{"created":1764861600000}}"#,
+        )
+        .unwrap();
+        std::fs::write(messages.join("msg_2.json"), "not json").unwrap();
+        let entries = collect_opencode_usage(&dir);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].input_tokens, 50);
+        assert_eq!(entries[0].output_tokens, 5);
+        assert_eq!(entries[0].cache_read_tokens, 10);
+        assert_eq!(entries[0].cost, Some(0.11));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opencode_next_schema_and_missing_directories_are_handled() {
+        let dir = std::env::temp_dir().join(format!("ucal-oc-v2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let connection = Connection::open(dir.join("opencode-next.db")).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE session_message (id TEXT PRIMARY KEY,
+                     session_id TEXT, type TEXT, time_created INTEGER, data TEXT);",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO session_message VALUES ('m1', 's1', 'assistant',
+                     1764861600000, ?1)",
+                params![
+                    r#"{"tokens":{"input":9,"output":3,"reasoning":0,
+                             "cache":{"read":0,"write":0}},"cost":0.01}"#
+                ],
+            )
+            .unwrap();
+        let entries = collect_opencode_usage(&dir);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].input_tokens, 9);
+        assert_eq!(entries[0].output_tokens, 3);
+        assert_eq!(entries[0].cost, Some(0.01));
+        // And a data root that does not exist yields nothing.
+        assert!(collect_opencode_usage(&std::env::temp_dir().join("ucal-oc-missing")).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
