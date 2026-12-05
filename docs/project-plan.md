@@ -564,6 +564,16 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
+### Unreleased — aider completes the adapter set
+
+The aider adapter reads `~/.aider/analytics.jsonl`, the opt-in log the
+agent itself writes: `message_send` events carry per-message
+`prompt_tokens`, `completion_tokens` and `cost`, summed per UTC day from
+the event's unix timestamp, while the cumulative `total_cost` is never
+summed again. No file means the user opted out — the honest result is
+nothing, not an invented zero. A custom `--analytics-log` path is not
+discoverable and the docs say so.
+
 ### 0.5.4 — OpenCode joins the usage view
 
 The OpenCode adapter reads the agent's own storage with the database

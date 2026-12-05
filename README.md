@@ -77,9 +77,10 @@ exist: there is no collector and terminal content is never captured.
   are declared and each machine fills its own keychain.
 - **Usage**: per-agent token totals for the last seven days, read from the
   files the agents themselves write (today Claude Code's session logs, Codex
-  CLI's rollout files, Gemini CLI's session files and OpenCode's SQLite
-  storage or legacy JSON tree, each deduplicated and token-mapped the way
-  that agent actually writes them; the input figure never includes the
+  CLI's rollout files, Gemini CLI's session
+  files, OpenCode's SQLite storage or legacy JSON tree, and aider's opt-in
+  analytics log, each deduplicated and token-mapped the way that agent
+  actually writes them; the input figure never includes the
   cached part — that is the separate cache-read bucket).
   Costs appear only where an agent exposes them; UCAL never reads terminal
   content.

@@ -4,6 +4,14 @@
 
 ### Added
 
+- Aider usage adapter (F13): the Usage panel also reads aider's own
+  analytics log at `~/.aider/analytics.jsonl`. The file exists only when the
+  user opted in to analytics, so a missing file means "no usage exposed",
+  never an error - UCAL does not invent one. Each `message_send` event
+  carries that message's `prompt_tokens`, `completion_tokens` and `cost`;
+  the cumulative `total_cost` is never summed. Aider exposes no cache
+  figures, so those buckets stay zero, and a log written to a custom
+  `--analytics-log` path is not discoverable (documented limitation).
 - OpenCode usage adapter (F13): the Usage panel also reads OpenCode's own
   storage (`~/.local/share/opencode`, honouring `OPENCODE_DATA` and
   `XDG_DATA_HOME`) — the SQLite database when present (both the current

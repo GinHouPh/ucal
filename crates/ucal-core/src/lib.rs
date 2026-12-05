@@ -884,8 +884,74 @@ fn utc_day_from_millis(millis: i64) -> String {
     format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// Reads the usage Aider exposes in its own analytics log, normally
+/// `~/.aider/analytics.jsonl`. The file exists **only** when the user opted
+/// in to analytics (or passed `--analytics-log`); aider never creates it
+/// otherwise, so a missing file means "no usage exposed", never an error —
+/// and UCAL does not invent one. A log written to a custom path via
+/// `--analytics-log` is not discoverable, which is a documented limitation.
+///
+/// Each `message_send` event carries that one message's `prompt_tokens`,
+/// `completion_tokens` and `cost`, plus a `total_cost` that is cumulative
+/// inside an aider process and is therefore never summed here. Aider
+/// exposes no cache figures, so those buckets stay zero. The day comes from
+/// the event's `time` (a unix timestamp in seconds), as UTC.
+pub fn collect_aider_usage(home: &std::path::Path) -> Vec<UsageEntry> {
+    let path = home.join(".aider").join("analytics.jsonl");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let mut days: std::collections::HashMap<String, (u64, u64, Option<f64>)> =
+        std::collections::HashMap::new();
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if value.get("event").and_then(|event| event.as_str()) != Some("message_send") {
+            continue;
+        }
+        let properties = value.get("properties").cloned().unwrap_or_default();
+        let tokens = |name: &str| properties.get(name).and_then(|value| value.as_u64());
+        let Some(prompt) = tokens("prompt_tokens") else {
+            continue;
+        };
+        let Some(completion) = tokens("completion_tokens") else {
+            continue;
+        };
+        let cost = properties
+            .get("cost")
+            .and_then(|value| value.as_f64())
+            .filter(|cost| *cost > 0.0);
+        let Some(time) = value.get("time").and_then(|value| value.as_i64()) else {
+            continue;
+        };
+        let day = utc_day_from_millis(time * 1_000);
+        let entry = days.entry(day).or_insert((0, 0, None));
+        entry.0 += prompt;
+        entry.1 += completion;
+        if let Some(cost) = cost {
+            entry.2 = Some(entry.2.unwrap_or(0.0) + cost);
+        }
+    }
+    let mut entries: Vec<UsageEntry> = days
+        .into_iter()
+        .map(|(day, (input, output, cost))| UsageEntry {
+            agent: "aider".to_string(),
+            day,
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cost,
+        })
+        .collect();
+    entries.sort_by(|left, right| right.day.cmp(&left.day));
+    entries
+}
+
 pub fn collect_agent_usage(home: &std::path::Path) -> Vec<UsageEntry> {
     let mut entries = collect_claude_usage(&home.join(".claude").join("projects"));
+    entries.extend(collect_aider_usage(home));
     entries.extend(collect_codex_usage(&home.join(".codex")));
     // Gemini honours GEMINI_DATA_DIR / GEMINI_DIR for its data root.
     let gemini_dir = std::env::var("GEMINI_DATA_DIR")
@@ -4581,6 +4647,59 @@ args = ["-c", "printf '%s' \"$1\"", "ucal", "base argument"]
         std::fs::write(chats.join("notes.json"), "{\"messages\": []}").unwrap();
         assert!(collect_gemini_usage(&home).is_empty());
         assert!(collect_gemini_usage(&std::env::temp_dir().join("ucal-gem-missing")).is_empty());
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn aider_analytics_events_fold_into_days() {
+        let home = std::env::temp_dir().join(format!("ucal-aider-{}", std::process::id()));
+        let dir = home.join(".aider");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Real event shapes from aider's sample analytics log. `time` is a
+        // unix timestamp in seconds; 1764861600 is 2025-12-04 UTC.
+        std::fs::write(
+            dir.join("analytics.jsonl"),
+            concat!(
+                r#"{"event":"launched","properties":{},"time":1764861600}"#,
+                "\n",
+                r#"{"event":"message_send","properties":{"main_model":"gemini/gemini-2.5-pro","prompt_tokens":17302,"completion_tokens":87,"total_tokens":17389,"cost":0.0224975,"total_cost":0.0224975},"time":1764861723}"#,
+                "\n",
+                r#"{"event":"message_send","properties":{"main_model":"gemini/gemini-2.5-pro","prompt_tokens":1000,"completion_tokens":13,"total_tokens":1013,"cost":0.0,"total_cost":0.0224975},"time":1764861800}"#,
+                "\n",
+                // The next UTC day.
+                r#"{"event":"message_send","properties":{"prompt_tokens":500,"completion_tokens":20,"cost":0.01},"time":1764948000}"#,
+                "\n",
+                // Malformed and unrelated lines are skipped.
+                "not json\n",
+                "\n"
+            ),
+        )
+        .unwrap();
+        let entries = collect_aider_usage(&home);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].agent, "aider");
+        assert_eq!(entries[0].day, "2025-12-05");
+        assert_eq!(entries[0].input_tokens, 500);
+        assert_eq!(entries[0].output_tokens, 20);
+        assert_eq!(entries[0].cost, Some(0.01));
+        assert_eq!(entries[1].day, "2025-12-04");
+        assert_eq!(entries[1].input_tokens, 18302);
+        assert_eq!(entries[1].output_tokens, 100);
+        // The per-message cost sums; the cumulative total_cost is ignored.
+        assert!((entries[1].cost.unwrap() - 0.0224975).abs() < 1e-9);
+        // Aider exposes no cache figures.
+        assert_eq!(entries[1].cache_read_tokens, 0);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn aider_without_the_opt_in_log_exposes_nothing() {
+        // No ~/.aider at all: the honest result is empty, not an error.
+        let home = std::env::temp_dir().join(format!("ucal-aider-m{}", std::process::id()));
+        assert!(collect_aider_usage(&home).is_empty());
+        // The directory existing without the log is the same.
+        std::fs::create_dir_all(home.join(".aider")).unwrap();
+        assert!(collect_aider_usage(&home).is_empty());
         std::fs::remove_dir_all(&home).ok();
     }
 
