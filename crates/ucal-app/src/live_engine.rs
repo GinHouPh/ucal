@@ -4001,6 +4001,104 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_survives_paths_with_spaces_and_unicode() {
+        // Checklist F2-6: project directories are not ASCII-only; the child's
+        // working directory must survive quoting through the real PTY.
+        // A short unique tag: a long number gets split by terminal wrapping.
+        let unique = format!(
+            "{:x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+                % 0xffff_ffff
+                + 0x1000_0000
+        );
+        let spaced = std::env::temp_dir().join(format!("ucal test dir {unique}"));
+        let unicode =
+            std::env::temp_dir().join(format!("ucal-\u{e4}\u{f6}\u{fc}\u{4e2d}\u{6587}-{unique}"));
+        for directory in [&spaced, &unicode] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        // cmd.exe refuses a Unicode working directory ("CMD.EXE was started
+        // with the above path as the current directory"); PowerShell handles
+        // it, so the Unicode case probes through PowerShell on Windows. The
+        // README records the cmd.exe limitation.
+        let unicode_config = if cfg!(windows) {
+            shell_agent_toml("shell", "Shell", None)
+                .replace("cmd.exe", "powershell")
+                .replace(
+                    "args = []",
+                    "args = [\"-NoProfile\", \"-Command\", \"(Get-Location).Path\"]",
+                )
+        } else {
+            shell_agent_toml("shell", "Shell", Some("pwd"))
+        };
+        let cwd_probe = if cfg!(windows) { "cd" } else { "pwd" };
+        for (tag, directory) in [("spaced", &spaced), ("unicode", &unicode)] {
+            let dir = temp_dir(&format!("launch-path-{tag}"));
+            let mut engine = if tag == "unicode" {
+                engine_with(&unicode_config)
+            } else {
+                engine_at(&dir)
+            };
+            engine.dispatch(Command::AddProject {
+                name: format!("{tag} project"),
+                path: directory.to_string_lossy().to_string(),
+                branch: String::new(),
+            });
+            let wanted = directory.to_string_lossy().to_string();
+            let seen: Vec<String> = engine
+                .snapshot()
+                .projects
+                .iter()
+                .map(|p| p.path.clone())
+                .collect();
+            let project = engine
+                .snapshot()
+                .projects
+                .iter()
+                // The store canonicalizes paths, adding the Windows
+                // extended-length prefix; compare past it.
+                // The store canonicalizes paths (Windows extended-length
+                // prefix); the suffix comparison ignores it.
+                .find(|project| project.path.ends_with(&wanted))
+                .map(|project| project.id.clone())
+                .unwrap_or_else(|| {
+                    panic!("the project loaded; projects: {seen:?}, wanted {wanted:?}")
+                });
+            let events = engine.dispatch(Command::Launch {
+                agent: "shell".into(),
+                project,
+                profile: String::new(),
+                label: format!("{tag} cwd"),
+            });
+            assert!(
+                matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+                "launching in {tag} failed: {events:?}"
+            );
+            let EngineEvent::SessionCreated(id) = &events[0] else {
+                unreachable!()
+            };
+            engine.dispatch(Command::WriteInput {
+                session: id.clone(),
+                bytes: format!("{cwd_probe}\r").into_bytes(),
+            });
+            // The unique per-run number only occurs in this directory's
+            // name, and survives wrapping and provider prefixes that would
+            // break a contiguous Unicode match.
+            let probe = unique.to_string();
+            assert!(
+                pump_until(&mut engine, |engine| screen(engine, id).contains(&probe)),
+                "the {tag} session's child never reported its directory: {}",
+                screen(&engine, id)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&spaced);
+        let _ = std::fs::remove_dir_all(&unicode);
+    }
+
+    #[test]
     fn an_agent_env_variable_reaches_its_process() {
         // Checklist F1-2: env on the agent definition applies at spawn, and a
         // profile variable of the same name wins over it.

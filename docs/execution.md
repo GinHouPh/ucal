@@ -84,8 +84,13 @@ listed task.
   agent registry from agents.toml"; README documents the step. Tests:
   a_palette_reload_rereads_the_registry_file (edit, reload, broken file
   refused) and the Reload hint in every_core_action_is_in_the_palette.
-- [ ] **B11 (F2-6)** Launch tests for paths with spaces and Unicode (project dir with
+- [x] **B11 (F2-6)** Launch tests for paths with spaces and Unicode (project dir with
   `"test dir"`/Unicode through the real PTY; assert the child's cwd).
+  Done: a_launch_survives_paths_with_spaces_and_unicode launches in both
+  directories through the real PTY and the child reports its unique directory
+  tag. Finding recorded: cmd.exe refuses a Unicode cwd (lands elsewhere) - the
+  test probes that case through PowerShell and the README documents the
+  limitation; UCAL's metadata is correct either way.
 - [ ] **B12 (F6-2)** Moved/deleted project folder: snapshot marks the project
   "folder missing", projects page shows it, launch refuses with an actionable
   message, edit dialog relocates. Test.

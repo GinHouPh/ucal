@@ -105,6 +105,12 @@ cargo build -p ucal-app
 UCAL_ENGINE=prototype ./target/debug/ucal-app.exe
 ```
 
+**Windows note**: `cmd.exe` cannot start inside a directory whose name needs
+Unicode (it prints "CMD.EXE was started with the above path as the current
+directory" and lands elsewhere). Launch such a project with an agent that
+handles Unicode directories (PowerShell, bash) — UCAL places the launch
+correctly; the shell has to support it.
+
 On first live run UCAL writes `agents.toml` and a SQLite store under the
 platform data directory (`%LOCALAPPDATA%\ucal` on Windows). Linux needs the
 usual X11/Wayland/GL development packages; the CI workflow installs them.
