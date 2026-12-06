@@ -3005,6 +3005,18 @@ pub struct SessionManager {
     scrollback_capacity: usize,
 }
 
+/// The manager owns the children: dropping it stops every session, so a
+/// graceful quit (or a dropped manager anywhere) cannot leave an agent
+/// process running (checklist F5-6).
+impl Drop for SessionManager {
+    fn drop(&mut self) {
+        let ids = self.sessions.keys().cloned().collect::<Vec<_>>();
+        for id in ids {
+            let _ = self.stop(id);
+        }
+    }
+}
+
 impl Default for SessionManager {
     fn default() -> Self {
         Self {
