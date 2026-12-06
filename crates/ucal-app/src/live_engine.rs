@@ -41,6 +41,8 @@ pub struct LiveEngine {
     export_path: std::path::PathBuf,
     /// Notices produced by status transitions, drained by `tick`.
     pending_notices: Vec<Notice>,
+    /// Last time a notice went out per (session, kind) - the rate limiter.
+    last_notified: HashMap<(String, &'static str), Instant>,
     /// Scroll position per session view id (`0` is the live screen).
     scroll: HashMap<String, usize>,
     /// Which declared variables the keychain currently holds. Reading the
@@ -127,6 +129,7 @@ impl LiveEngine {
             registry_path,
             export_path: std::path::PathBuf::from("ucal-activity.json"),
             pending_notices: Vec::new(),
+            last_notified: HashMap::new(),
             scroll: HashMap::new(),
             secret_presence: HashMap::new(),
             toasts: std::sync::Arc::new(crate::toasts::SystemToasts),
@@ -909,6 +912,8 @@ impl LiveEngine {
                                 .unwrap_or_else(|| session.view.agent.clone()),
                             session.view.title
                         ),
+                        key: session.view.id.clone(),
+                        kind: "waiting",
                     }),
                     SessionStatus::Exited => notices.push(Notice {
                         summary: "Exited",
@@ -920,6 +925,8 @@ impl LiveEngine {
                                 .unwrap_or_else(|| session.view.agent.clone()),
                             session.view.title
                         ),
+                        key: session.view.id.clone(),
+                        kind: "exited",
                     }),
                     _ => {}
                 }
@@ -1287,8 +1294,23 @@ impl Engine for LiveEngine {
         }
         let _ = had_events;
         // Only real transitions are worth a notice. The in-app notice and the
-        // desktop toast are separate switches: either can be on alone.
+        // desktop toast are separate switches: either can be on alone. The
+        // rate limiter drops repeats: the same session and kind stays silent
+        // for NOTICE_SUPPRESSION after a notice went out.
         let pending = std::mem::take(&mut self.pending_notices);
+        let now = Instant::now();
+        let pending = pending
+            .into_iter()
+            .filter(|notice| {
+                notice_rate_limit(
+                    &mut self.last_notified,
+                    &notice.key,
+                    notice.kind,
+                    now,
+                    NOTICE_SUPPRESSION,
+                )
+            })
+            .collect::<Vec<_>>();
         if self.settings.desktop_notifications {
             for notice in &pending {
                 self.toasts.show(notice.summary, &notice.body);
@@ -2190,6 +2212,32 @@ struct Notice {
     summary: &'static str,
     /// The same sentence the in-app notice shows.
     body: String,
+    /// Session id + kind, for the rate limiter (checklist F4-5): a session
+    /// that flaps between running and waiting does not spam a notice per
+    /// flap - one per session and kind within the suppression window.
+    key: String,
+    kind: &'static str,
+}
+
+/// Same session + kind stays silent for this long after a notice.
+const NOTICE_SUPPRESSION: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The rate limiter: true when a notice may go out now, recording it if so.
+fn notice_rate_limit(
+    last: &mut HashMap<(String, &'static str), Instant>,
+    key: &str,
+    kind: &'static str,
+    now: Instant,
+    window: std::time::Duration,
+) -> bool {
+    let slot = (key.to_owned(), kind);
+    let fresh = last
+        .get(&slot)
+        .is_none_or(|at| now.duration_since(*at) >= window);
+    if fresh {
+        last.insert(slot, now);
+    }
+    fresh
 }
 
 /// Compact, locale-free age label for a persisted event.
@@ -2331,6 +2379,52 @@ fn grid_from(snapshot: &TerminalSnapshot) -> TerminalGrid {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn repeated_notices_for_one_session_are_rate_limited() {
+        // Checklist F4-5: a flapping session gets one notice per session and
+        // kind within the window, then silence, then a fresh notice later.
+        let mut last = HashMap::new();
+        let t0 = Instant::now();
+        assert!(notice_rate_limit(
+            &mut last,
+            "s1",
+            "waiting",
+            t0,
+            NOTICE_SUPPRESSION
+        ));
+        assert!(!notice_rate_limit(
+            &mut last,
+            "s1",
+            "waiting",
+            t0 + std::time::Duration::from_secs(5),
+            NOTICE_SUPPRESSION
+        ));
+        // A different session (or kind) is independent.
+        assert!(notice_rate_limit(
+            &mut last,
+            "s2",
+            "waiting",
+            t0 + std::time::Duration::from_secs(5),
+            NOTICE_SUPPRESSION
+        ));
+        assert!(notice_rate_limit(
+            &mut last,
+            "s1",
+            "exited",
+            t0 + std::time::Duration::from_secs(5),
+            NOTICE_SUPPRESSION
+        ));
+        // After the window the session may notify again.
+        assert!(notice_rate_limit(
+            &mut last,
+            "s1",
+            "waiting",
+            t0 + NOTICE_SUPPRESSION + std::time::Duration::from_secs(1),
+            NOTICE_SUPPRESSION
+        ));
+    }
+
     #[cfg(test)]
     fn set_sound_sink(engine: &mut LiveEngine, sink: std::sync::Arc<dyn crate::sounds::SoundSink>) {
         engine.sounds = sink;
