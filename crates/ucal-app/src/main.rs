@@ -147,11 +147,7 @@ impl eframe::App for UcalApp {
         // a focused terminal (vim, less) unless fullscreen is active, where it
         // is the documented exit alongside the tile's button.
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            match crate::app::route_escape(
-                self.state.live_fullscreen,
-                self.state.modal.is_some(),
-                typing,
-            ) {
+            match crate::app::route_escape(self.state.live_fullscreen, self.state.modal.is_some()) {
                 crate::app::EscapeRoute::ExitFullscreen => {
                     actions.push(Action::ToggleLiveFullscreen)
                 }

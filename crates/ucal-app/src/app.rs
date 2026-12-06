@@ -61,13 +61,10 @@ pub enum EscapeRoute {
     None,
 }
 
-/// Esc routing: fullscreen first, then dialogs, never a focused terminal -
-/// except fullscreen, where Esc is the exit the user expects (like tmux).
-pub fn route_escape(
-    live_fullscreen: bool,
-    modal_open: bool,
-    terminal_focused: bool,
-) -> EscapeRoute {
+/// Esc routing: fullscreen first, then dialogs; otherwise the shell does
+/// nothing, so a focused terminal keeps the key. Fullscreen is the exception:
+/// there Esc is the exit the user expects (like tmux).
+pub fn route_escape(live_fullscreen: bool, modal_open: bool) -> EscapeRoute {
     if live_fullscreen {
         EscapeRoute::ExitFullscreen
     } else if modal_open {
@@ -833,24 +830,20 @@ mod escape_tests {
     #[test]
     fn esc_leaves_focused_terminals_alone_but_exits_fullscreen() {
         // Checklist F11-3: Esc is vim's key; the shell only takes it back in
-        // fullscreen or to close a dialog.
+        // fullscreen or to close a dialog. With no dialog open the shell does
+        // nothing, so the focused terminal keeps it.
+        assert_eq!(route_escape(false, false), EscapeRoute::None);
         assert_eq!(
-            route_escape(false, false, true),
-            EscapeRoute::None,
-            "a focused terminal keeps Esc"
-        );
-        assert_eq!(
-            route_escape(true, false, true),
+            route_escape(true, false),
             EscapeRoute::ExitFullscreen,
             "fullscreen keeps its documented exit"
         );
         assert_eq!(
-            route_escape(false, true, true),
+            route_escape(false, true),
             EscapeRoute::CloseDialog,
-            "a dialog closes even if a terminal had focus"
+            "a dialog closes on Esc"
         );
-        assert_eq!(route_escape(false, false, false), EscapeRoute::None);
-        assert_eq!(route_escape(true, true, false), EscapeRoute::ExitFullscreen);
+        assert_eq!(route_escape(true, true), EscapeRoute::ExitFullscreen);
     }
 }
 
