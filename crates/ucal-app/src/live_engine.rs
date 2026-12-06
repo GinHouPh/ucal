@@ -4123,8 +4123,15 @@ mod tests {
             // name, and survives wrapping and provider prefixes that would
             // break a contiguous Unicode match.
             let probe = unique.to_string();
+            // PowerShell's cold start can outlast the standard pump on CI.
             assert!(
-                pump_until(&mut engine, |engine| screen(engine, id).contains(&probe)),
+                (0..300).any(|_| {
+                    std::thread::sleep(Duration::from_millis(50));
+                    let reported = screen(&engine, id).contains(&probe);
+                    engine.last_tick = Instant::now() - Duration::from_millis(50);
+                    engine.tick();
+                    reported
+                }),
                 "the {tag} session's child never reported its directory: {}",
                 screen(&engine, id)
             );
