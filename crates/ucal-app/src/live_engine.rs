@@ -4072,7 +4072,16 @@ mod tests {
                 path: directory.to_string_lossy().to_string(),
                 branch: String::new(),
             });
-            let wanted = directory.to_string_lossy().to_string();
+            // The store canonicalizes paths (Windows extended-length
+            // prefix, long names); canonicalize here too and compare past
+            // the prefix, so short 8.3 paths still match.
+            let bs = std::path::MAIN_SEPARATOR;
+            let verbatim = format!("{bs}{bs}?{bs}");
+            let wanted = std::fs::canonicalize(directory)
+                .unwrap()
+                .to_string_lossy()
+                .trim_start_matches(&verbatim)
+                .to_owned();
             let seen: Vec<String> = engine
                 .snapshot()
                 .projects
@@ -4083,11 +4092,12 @@ mod tests {
                 .snapshot()
                 .projects
                 .iter()
-                // The store canonicalizes paths, adding the Windows
-                // extended-length prefix; compare past it.
-                // The store canonicalizes paths (Windows extended-length
-                // prefix); the suffix comparison ignores it.
-                .find(|project| project.path.ends_with(&wanted))
+                .find(|project| {
+                    project
+                        .path
+                        .trim_start_matches(&verbatim)
+                        .eq_ignore_ascii_case(&wanted)
+                })
                 .map(|project| project.id.clone())
                 .unwrap_or_else(|| {
                     panic!("the project loaded; projects: {seen:?}, wanted {wanted:?}")
