@@ -68,8 +68,15 @@ listed task.
   are never consumed globally (ties to B8).
 - [ ] **B8 (F11-3)** Global keys must not fire while a terminal is focused (Esc and
   the g-chords already guard; audit every global consume) — test the guard.
-- [ ] **B9 (F1-2)** Per-agent `env` and `working_directory` in `AgentDefinition`,
+- [x] **B9 (F1-2)** Per-agent `env` and `working_directory` in `AgentDefinition`,
   applied at spawn; config test.
+  Done: `env = { NAME = "value" }` (BTreeMap, profile variables override) and
+  `working_directory = "path"` (wins over the project directory; a missing
+  directory is refused at launch with the agent named); validate_entry covers
+  empty names and paths. Tests: an_agent_env_variable_reaches_its_process,
+  a_profile_variable_overrides_the_agent_env,
+  an_agent_working_directory_wins_over_the_project (plus a
+  SessionManager::metadata accessor for the assertion).
 - [ ] **B10 (F1-5)** Documented reload step: a `Reload registry` palette action that
   re-reads `agents.toml` (+ README wording). Hot reload not planned.
 - [ ] **B11 (F2-6)** Launch tests for paths with spaces and Unicode (project dir with

@@ -12,7 +12,7 @@ use crate::engine::{
     MouseEncoding, MouseMode, Profile, Project, Restore, Session, SessionStatus, Settings,
     Snapshot, TerminalCell, TerminalGrid, TerminalModes, ViewState,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Instant;
 use ucal_core::{
@@ -21,6 +21,7 @@ use ucal_core::{
     ProfileDefinition, SessionManager, SessionMetadata, SessionStatus as CoreStatus, SqliteStore,
     StoredProject, StoredSession, TerminalMouseEncoding, TerminalMouseMode, TerminalSnapshot,
 };
+use zeroize::Zeroizing;
 
 /// How often the engine drains PTY output and re-projects.
 const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(33);
@@ -1121,7 +1122,7 @@ impl LiveEngine {
 
         // Every secret the profile declares has to resolve: a half-filled
         // environment would start the agent with credentials that cannot work.
-        let environment = match &profile {
+        let profile_environment = match &profile {
             Some((id, definition)) if !definition.environment_variables.is_empty() => {
                 match crate::profile_secrets::resolve_environment(
                     self.keychain.as_ref(),
@@ -1135,7 +1136,7 @@ impl LiveEngine {
             _ => HashMap::new(),
         };
 
-        let (waiting, idle_after) = self
+        let (waiting, idle_after, agent_env) = self
             .registry
             .agents
             .iter()
@@ -1146,9 +1147,29 @@ impl LiveEngine {
                     .as_deref()
                     .and_then(ucal_core::parse_duration)
                     .unwrap_or(ucal_core::SESSION_IDLE_THRESHOLD);
-                (definition.waiting_for_input.clone(), idle)
+                // Checklist F1-2: the agent's own env applies to every
+                // session; the profile's variables override these.
+                let agent_env: HashMap<String, Zeroizing<String>> = definition
+                    .env
+                    .iter()
+                    .map(|(name, value)| {
+                        (
+                            name.clone(),
+                            Zeroizing::new(String::from_utf8_lossy(value.as_bytes()).into_owned()),
+                        )
+                    })
+                    .collect();
+                (definition.waiting_for_input.clone(), idle, agent_env)
             })
-            .unwrap_or((Vec::new(), ucal_core::SESSION_IDLE_THRESHOLD));
+            .unwrap_or((
+                Vec::new(),
+                ucal_core::SESSION_IDLE_THRESHOLD,
+                HashMap::new(),
+            ));
+        let mut environment = agent_env;
+        for (name, value) in profile_environment {
+            environment.insert(name, value);
+        }
         // New sessions pick up the scrollback setting; running ones keep
         // the buffer they were born with.
         self.manager
@@ -1909,6 +1930,8 @@ impl Engine for LiveEngine {
                     version_check: Some(vec!["--version".into()]),
                     waiting_for_input: Vec::new(),
                     idle_after: None,
+                    env: BTreeMap::new(),
+                    working_directory: None,
                 };
                 match self.save_agent(&id, definition) {
                     Ok(()) => {
@@ -2537,6 +2560,12 @@ mod tests {
         } else {
             "sh"
         }
+    }
+
+    /// A TOML basic string for a path value (forward slashes are valid).
+    fn toml_str(value: &str) -> String {
+        let bs = 92u8 as char;
+        format!("\"{}\"", value.replace(bs, "/"))
     }
 
     /// Arguments that run `script` through that shell and finish.
@@ -3937,6 +3966,162 @@ mod tests {
                 .get(&(stored[0].id, secret))
                 .is_none(),
             "the keychain entry must not outlive the declaration"
+        );
+    }
+
+    #[test]
+    fn an_agent_env_variable_reaches_its_process() {
+        // Checklist F1-2: env on the agent definition applies at spawn, and a
+        // profile variable of the same name wins over it.
+        let probe = if cfg!(windows) {
+            "echo agent=%UCAL_AGENT_ENV%"
+        } else {
+            "echo agent=$UCAL_AGENT_ENV"
+        };
+        let config = shell_agent_toml("shell", "Shell", Some(probe)).replace(
+            "args = ",
+            "env = { UCAL_AGENT_ENV = \"from-agent\" }
+args = ",
+        );
+        let mut engine = engine_with(&config);
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "env probe".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "{events:?}"
+        );
+        let id = match &events[0] {
+            EngineEvent::SessionCreated(id) => id.clone(),
+            _ => unreachable!(),
+        };
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("agent=from-agent")),
+            "the agent env never reached the process: {}",
+            screen(&engine, &id)
+        );
+    }
+
+    #[test]
+    fn a_profile_variable_overrides_the_agent_env() {
+        let probe = if cfg!(windows) {
+            "echo agent=%UCAL_AGENT_ENV%"
+        } else {
+            "echo agent=$UCAL_AGENT_ENV"
+        };
+        let config = shell_agent_toml("shell", "Shell", Some(probe)).replace(
+            "args = ",
+            "env = { UCAL_AGENT_ENV = \"from-agent\" }
+args = ",
+        );
+        let mut engine = engine_with(&config);
+        engine.dispatch(Command::AddProfile {
+            project: None,
+            name: "Override".into(),
+            description: String::new(),
+            agent: "shell".into(),
+            worktree: false,
+            readonly: false,
+        });
+        let profile_id = engine.snapshot().profiles[0].id.clone();
+        // Set the same variable through the profile secret path.
+        let stored = engine.store.list_profiles().unwrap();
+        let mut definition = stored[0].definition.clone();
+        definition.environment_variables = vec![ucal_core::ProfileEnvironmentVariable {
+            name: "UCAL_AGENT_ENV".into(),
+            secret_id: "agent-env-override".into(),
+        }];
+        engine
+            .store
+            .update_profile(stored[0].id, &definition)
+            .unwrap();
+        let profile_row = engine.store.list_profiles().unwrap()[0].id;
+        engine
+            .keychain
+            .set_password(profile_row, "agent-env-override", "from-profile")
+            .unwrap();
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: profile_id,
+            label: "override probe".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "{events:?}"
+        );
+        let id = match &events[0] {
+            EngineEvent::SessionCreated(id) => id.clone(),
+            _ => unreachable!(),
+        };
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("agent=from-profile")),
+            "the profile variable did not win: {}",
+            screen(&engine, &id)
+        );
+    }
+
+    #[test]
+    fn an_agent_working_directory_wins_over_the_project() {
+        // Checklist F1-2: working_directory on the agent definition replaces
+        // the project directory when it exists.
+        let outside = std::env::temp_dir().join(format!("ucal-agent-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).unwrap();
+        let config = shell_agent_toml("shell", "Shell", None).replace(
+            "args = ",
+            &format!(
+                "working_directory = {}
+args = ",
+                toml_str(&outside.to_string_lossy())
+            ),
+        );
+        let mut engine = engine_with(&config);
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "cwd probe".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "{events:?}"
+        );
+        // The metadata points at the agent's directory, not the project's.
+        let core_id = engine
+            .core_id(engine.snapshot().sessions[0].id.as_str())
+            .unwrap();
+        let metadata = engine.manager.metadata(core_id).expect("live session");
+        assert_eq!(
+            std::path::PathBuf::from(&metadata.project_dir),
+            outside,
+            "the agent's working_directory wins"
+        );
+        // A missing directory is refused at launch, with the agent named.
+        let config_bad = shell_agent_toml("shell", "Shell", None).replace(
+            "args = ",
+            "working_directory = \"Q:/no/such/dir\"
+args = ",
+        );
+        let mut engine = engine_with(&config_bad);
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "bad cwd".into(),
+        });
+        let message = format!("{events:?}");
+        assert!(
+            message.contains("working_directory"),
+            "the refusal names the setting: {message}"
         );
     }
 

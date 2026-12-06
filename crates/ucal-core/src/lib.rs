@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -152,6 +152,14 @@ pub struct AgentDefinition {
     /// F4-3). Defaults to the global threshold when absent.
     #[serde(default)]
     pub idle_after: Option<String>,
+    /// Environment variables set for every session of this agent (checklist
+    /// F1-2). A profile's variables override these.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Where the agent's sessions run instead of the project directory
+    /// (checklist F1-2). Must exist when a session launches.
+    #[serde(default)]
+    pub working_directory: Option<String>,
 }
 
 fn enabled_by_default() -> bool {
@@ -1098,6 +1106,18 @@ impl AgentRegistry {
                 );
             }
         }
+        if agent
+            .working_directory
+            .as_deref()
+            .is_some_and(|directory| directory.trim().is_empty())
+        {
+            anyhow::bail!("agent '{id}' working_directory cannot be empty");
+        }
+        for name in agent.env.keys() {
+            if name.trim().is_empty() {
+                anyhow::bail!("agent '{id}' has an empty environment variable name");
+            }
+        }
         Ok(())
     }
 
@@ -1206,8 +1226,24 @@ impl AgentRegistry {
         if !executable_available(&agent.executable) {
             anyhow::bail!("configured executable '{}' was not found", agent.executable);
         }
+        // Checklist F1-2: the agent's own working directory wins over the
+        // project directory when it is set, and has to exist.
+        let directory = match &agent.working_directory {
+            Some(directory) if !directory.trim().is_empty() => {
+                let directory = Path::new(directory.trim());
+                if !directory.is_dir() {
+                    anyhow::bail!(
+                        "agent '{}' working_directory does not exist: {}",
+                        id,
+                        directory.display()
+                    );
+                }
+                directory.to_string_lossy().to_string()
+            }
+            _ => project_dir.to_string(),
+        };
         Ok(SessionMetadata {
-            project_dir: project_dir.to_string(),
+            project_dir: directory,
             command: agent.executable.clone(),
             args: agent.args.clone(),
             worktree: None,
@@ -3184,6 +3220,13 @@ impl SessionManager {
     }
 
     /// The OS process id of a session's child, while it runs.
+    /// The launch metadata of a live session, for tests and diagnostics.
+    pub fn metadata(&self, session_id: u64) -> Option<&SessionMetadata> {
+        self.sessions
+            .get(&session_id)
+            .map(|session| &session.metadata)
+    }
+
     pub fn child_pid(&self, session_id: u64) -> Option<u32> {
         self.sessions.get(&session_id)?.pty.child_pid()
     }
@@ -4484,6 +4527,8 @@ version_check = ["--version"]
                     version_check: None,
                     waiting_for_input: vec![],
                     idle_after: None,
+                    env: BTreeMap::new(),
+                    working_directory: None,
                 },
                 &path,
             )
@@ -4523,6 +4568,8 @@ version_check = ["--version"]
                 version_check: None,
                 waiting_for_input: vec![],
                 idle_after: None,
+                env: BTreeMap::new(),
+                working_directory: None,
             },
             AgentDefinition {
                 readonly_args: Vec::new(),
@@ -4533,6 +4580,8 @@ version_check = ["--version"]
                 version_check: None,
                 waiting_for_input: vec![],
                 idle_after: None,
+                env: BTreeMap::new(),
+                working_directory: None,
             },
         ] {
             assert!(registry.upsert_into("bad", bad, &path).is_err());
@@ -5292,6 +5341,8 @@ readonly_args = [\"--sandbox\", \"--no-write\"]
                 version_check: None,
                 waiting_for_input: Vec::new(),
                 idle_after: None,
+                env: BTreeMap::new(),
+                working_directory: None,
             },
         )];
         let profiles = vec![StoredProfile {
