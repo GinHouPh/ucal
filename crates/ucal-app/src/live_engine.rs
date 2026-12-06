@@ -4099,7 +4099,13 @@ mod tests {
             matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
             "{events:?}"
         );
-        // A worktree session never triggers the gate: it is isolated.
+        // A worktree session never triggers the gate: it is isolated. The
+        // label is unique per run so the worktree key never collides with a
+        // leftover from an earlier test run in the same state directory.
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let worktree_dir = temp_dir("shared-folder-wt");
         let mut engine = engine_at(&worktree_dir);
         engine
@@ -4121,7 +4127,7 @@ mod tests {
             agent: "shell".into(),
             project: project.clone(),
             profile: String::new(),
-            label: "plain".into(),
+            label: format!("plain-{unique}"),
         });
         assert!(
             matches!(first[0], EngineEvent::SessionCreated(_)),
@@ -4131,7 +4137,7 @@ mod tests {
             agent: "shell".into(),
             project,
             profile: engine.snapshot().profiles[0].id.clone(),
-            label: "worktree".into(),
+            label: format!("wt-{unique}"),
         });
         assert!(
             !matches!(
