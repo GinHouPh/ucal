@@ -50,6 +50,35 @@ pub enum LayoutMode {
     Focus,
 }
 
+/// What a pressed Esc means, given the shell state (checklist F11-3).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum EscapeRoute {
+    /// Fullscreen owns Esc: it is the documented exit beside the tile button.
+    ExitFullscreen,
+    /// Close an open dialog.
+    CloseDialog,
+    /// A focused terminal keeps the key (vim, less); nobody else wants it.
+    None,
+}
+
+/// Esc routing: fullscreen first, then dialogs, never a focused terminal -
+/// except fullscreen, where Esc is the exit the user expects (like tmux).
+pub fn route_escape(
+    live_fullscreen: bool,
+    modal_open: bool,
+    terminal_focused: bool,
+) -> EscapeRoute {
+    if live_fullscreen {
+        EscapeRoute::ExitFullscreen
+    } else if modal_open {
+        EscapeRoute::CloseDialog
+    } else if terminal_focused {
+        EscapeRoute::None
+    } else {
+        EscapeRoute::None
+    }
+}
+
 impl LayoutMode {
     /// Parses `LayoutMode::key()` back, for restoring the stored workspace.
     pub fn from_key(key: &str) -> Option<Self> {
@@ -795,6 +824,34 @@ mod usage_tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].agent, "claude");
         assert_eq!(rows[0].input_tokens, 100);
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+
+    #[test]
+    fn esc_leaves_focused_terminals_alone_but_exits_fullscreen() {
+        // Checklist F11-3: Esc is vim's key; the shell only takes it back in
+        // fullscreen or to close a dialog.
+        assert_eq!(
+            route_escape(false, false, true),
+            EscapeRoute::None,
+            "a focused terminal keeps Esc"
+        );
+        assert_eq!(
+            route_escape(true, false, true),
+            EscapeRoute::ExitFullscreen,
+            "fullscreen keeps its documented exit"
+        );
+        assert_eq!(
+            route_escape(false, true, true),
+            EscapeRoute::CloseDialog,
+            "a dialog closes even if a terminal had focus"
+        );
+        assert_eq!(route_escape(false, false, false), EscapeRoute::None);
+        assert_eq!(route_escape(true, true, false), EscapeRoute::ExitFullscreen);
     }
 }
 

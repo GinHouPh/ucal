@@ -86,16 +86,21 @@ impl eframe::App for UcalApp {
             }
         }
 
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
-            actions.push(Action::Palette);
-        }
-        // Ctrl+L: jump to the live canvas of the current project.
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
-            actions.push(Action::GoLive(self.state.live_project.clone()));
-        }
-        // Schema v2 chords and toggles only apply when no dialog owns the
-        // keyboard and no terminal is focused (typing must reach the PTY).
+        // Checklist F11-3: keys a terminal needs (Ctrl+K kill-line, Ctrl+L
+        // clear, Esc, `?`) are never stolen while a terminal is focused. The
+        // palette trigger, view chords and help only work when no terminal
+        // owns the keyboard; fullscreen keeps Esc as its exit (the tile also
+        // has a button).
         let typing = self.state.modal.is_some() || self.state.input_target().is_some();
+        if !typing {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
+                actions.push(Action::Palette);
+            }
+            // Ctrl+L: jump to the live canvas of the current project.
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
+                actions.push(Action::GoLive(self.state.live_project.clone()));
+            }
+        }
         if !typing {
             if ctx.input(|input| input.key_pressed(egui::Key::G)) {
                 self.state.chord_at = Some(std::time::Instant::now());
@@ -138,13 +143,20 @@ impl eframe::App for UcalApp {
                 actions.push(Action::LaunchAgent);
             }
         }
+        // Esc: exit fullscreen, then close a dialog - but never steal it from
+        // a focused terminal (vim, less) unless fullscreen is active, where it
+        // is the documented exit alongside the tile's button.
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            // Fullscreen first: Esc leaves the fullscreen live view before it
-            // looks at dialogs (there rarely is one open in that mode).
-            if self.state.live_fullscreen && self.state.modal.is_none() {
-                actions.push(Action::ToggleLiveFullscreen);
-            } else {
-                actions.push(Action::CloseModal);
+            match crate::app::route_escape(
+                self.state.live_fullscreen,
+                self.state.modal.is_some(),
+                typing,
+            ) {
+                crate::app::EscapeRoute::ExitFullscreen => {
+                    actions.push(Action::ToggleLiveFullscreen)
+                }
+                crate::app::EscapeRoute::CloseDialog => actions.push(Action::CloseModal),
+                crate::app::EscapeRoute::None => {}
             }
         }
         // Dialogs confirm on Enter; the terminal gets Enter only when no dialog
