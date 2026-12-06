@@ -515,7 +515,7 @@ Tests: 74 app + 42 core. Final state: `cargo fmt --check`, `cargo clippy --works
 --all-targets -- -D warnings`, `cargo test --workspace` all green; the live app starts, renders
 and exits cleanly.
 
-## 22. Post-milestone releases (0.3.0 → 0.5.6)
+## 22. Post-milestone releases (0.3.0 → 0.5.7)
 
 After M9 the plan went into release cadence, driven by dogfooding and the PRD's
 remaining P1/P2 items. Each release kept the three-OS CI matrix, `cargo-deny`
