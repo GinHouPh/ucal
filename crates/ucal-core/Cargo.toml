@@ -1,6 +1,6 @@
 [package]
 name = "ucal-core"
-version = "0.5.5"
+version = "0.5.6"
 # Not published: this is a desktop workspace, so `cargo publish` must not
 # mistake these for crates.io packages.
 publish = false

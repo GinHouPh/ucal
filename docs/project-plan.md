@@ -515,7 +515,7 @@ Tests: 74 app + 42 core. Final state: `cargo fmt --check`, `cargo clippy --works
 --all-targets -- -D warnings`, `cargo test --workspace` all green; the live app starts, renders
 and exits cleanly.
 
-## 22. Post-milestone releases (0.3.0 → 0.5.5)
+## 22. Post-milestone releases (0.3.0 → 0.5.6)
 
 After M9 the plan went into release cadence, driven by dogfooding and the PRD's
 remaining P1/P2 items. Each release kept the three-OS CI matrix, `cargo-deny`
@@ -564,7 +564,7 @@ real Claude Code session in the live canvas shot.
 
 Tests at 0.5.0: 105 app + 49 core.
 
-### Unreleased — dogfooding round one
+### 0.5.6 pre-release — dogfooding round one
 
 Two items came straight from using the app. Project removal: the store
 already had `remove_project`; the seam, both engines, a confirmation dialog
@@ -576,7 +576,7 @@ session's terminal - the rail, top bar and canvas chrome are skipped for
 that mode in the shell - and Esc or the tile's exit button returns to the
 grid; the mode is ephemeral and navigating away clears it.
 
-### Unreleased — the plan review closes its gaps
+### 0.5.6 — the plan review closes its gaps
 
 The plan review found real items behind the docs: Idle status existed in
 the core (tracker, five-second threshold, tests) but the projection
@@ -588,7 +588,7 @@ normalize ANSI" line was corrected, and §23 records sound and
 drag-to-split as deliberate non-goals instead of letting them stay
 half-scoped in the milestone table.
 
-### Unreleased — density and fullscreen polish
+### 0.5.6 pre-release — density and fullscreen polish
 
 Dogfooding continued: the fullscreen live view had a phantom 36 px strip
 above the tile (the grid still offset below the unpainted controls strip) -
