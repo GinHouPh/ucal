@@ -479,6 +479,41 @@ impl AppState {
                 label,
             } => {
                 let events = self.dispatch(Command::Launch {
+                    agent: agent.clone(),
+                    project: project.clone(),
+                    profile: profile.clone(),
+                    label: label.clone(),
+                });
+                // F10-3: the engine held the launch back; keep the same
+                // parameters in a confirm dialog instead of closing.
+                if let Some(EngineEvent::ConfirmSharedFolder { directory }) = events
+                    .iter()
+                    .find(|event| matches!(event, EngineEvent::ConfirmSharedFolder { .. }))
+                {
+                    self.modal = Some(Modal::ConfirmSharedFolder {
+                        agent,
+                        project,
+                        profile,
+                        label,
+                        directory: directory.clone(),
+                    });
+                    return;
+                }
+                if events
+                    .iter()
+                    .any(|event| matches!(event, EngineEvent::SessionCreated(_)))
+                {
+                    self.page = Page::Sessions;
+                }
+            }
+            Modal::ConfirmSharedFolder {
+                agent,
+                project,
+                profile,
+                label,
+                ..
+            } => {
+                let events = self.dispatch(Command::LaunchAnyway {
                     agent,
                     project,
                     profile,

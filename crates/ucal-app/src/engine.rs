@@ -629,6 +629,13 @@ pub enum Command {
         profile: String,
         label: String,
     },
+    /// The same launch after the user confirmed a shared folder (F10-3).
+    LaunchAnyway {
+        agent: String,
+        project: String,
+        profile: String,
+        label: String,
+    },
     QuickLaunch {
         agent: String,
         project: String,
@@ -770,6 +777,12 @@ pub enum EngineEvent {
     ProjectCreated(String),
     /// A project was removed; the UI drops it from its selections.
     ProjectRemoved(String),
+    /// The launch was held back: another session already runs in the same
+    /// folder without a worktree (checklist F10-3). Confirming sends
+    /// Command::LaunchAnyway with the same parameters.
+    ConfirmSharedFolder {
+        directory: String,
+    },
 }
 
 pub trait Engine {

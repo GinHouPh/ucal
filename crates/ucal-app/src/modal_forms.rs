@@ -450,6 +450,14 @@ pub fn body(
                 ),
             );
         }
+        Modal::ConfirmSharedFolder { directory, .. } => {
+            hint(
+                ui,
+                &format!(
+                    "Another session is already running in {directory} without a worktree. Two agents in one checkout share the git index and can fight over lock files. Launch anyway?"
+                ),
+            );
+        }
         Modal::ConfirmDelete { session } => {
             let title = app
                 .session(session)

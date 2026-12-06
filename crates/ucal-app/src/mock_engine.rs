@@ -238,6 +238,15 @@ impl Engine for MockEngine {
                 let _ = profile;
                 self.launch(&agent, &project, &label)
             }
+            Command::LaunchAnyway {
+                agent,
+                project,
+                profile,
+                label,
+            } => {
+                let _ = profile;
+                self.launch(&agent, &project, &label)
+            }
             Command::QuickLaunch { agent, project } => {
                 if !self.agents.iter().any(|entry| entry.id == agent)
                     || !self.projects.iter().any(|entry| entry.id == project)

@@ -989,6 +989,31 @@ impl LiveEngine {
         requested_profile: &str,
         label: &str,
     ) -> Vec<EngineEvent> {
+        // Checklist F10-3: a second session in the same folder shares the
+        // checkout (git index, lock files); ask before adding one. A worktree
+        // profile or an isolated existing session needs no confirmation.
+        let confirmed = false;
+        self.launch_inner(agent, project, requested_profile, label, confirmed)
+    }
+
+    fn launch_confirmed(
+        &mut self,
+        agent: &str,
+        project: &str,
+        requested_profile: &str,
+        label: &str,
+    ) -> Vec<EngineEvent> {
+        self.launch_inner(agent, project, requested_profile, label, true)
+    }
+
+    fn launch_inner(
+        &mut self,
+        agent: &str,
+        project: &str,
+        requested_profile: &str,
+        label: &str,
+        confirmed: bool,
+    ) -> Vec<EngineEvent> {
         let Some(project_view) = self.project_of(project).cloned() else {
             return vec![EngineEvent::Error(
                 "Choose an installed agent and project.".into(),
@@ -1032,6 +1057,23 @@ impl LiveEngine {
             .as_ref()
             .and_then(|(_, definition)| definition.project_path.clone())
             .unwrap_or_else(|| project_view.path.clone());
+        if !confirmed {
+            let shared: Vec<String> = self
+                .store
+                .list_sessions()
+                .unwrap_or_default()
+                .iter()
+                .filter(|row| row.status == PersistedSessionStatus::Running)
+                .filter(|row| row.metadata.worktree.is_none())
+                .filter(|row| row.metadata.project_dir == project_dir)
+                .map(|row| row.metadata.command.clone())
+                .collect();
+            if !shared.is_empty() {
+                return vec![EngineEvent::ConfirmSharedFolder {
+                    directory: project_dir.clone(),
+                }];
+            }
+        }
         let mut metadata = match self.registry.prepare_launch(agent, &project_dir) {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -1399,6 +1441,12 @@ impl Engine for LiveEngine {
                 profile,
                 label,
             } => self.launch(&agent, &project, &profile, &label),
+            Command::LaunchAnyway {
+                agent,
+                project,
+                profile,
+                label,
+            } => self.launch_confirmed(&agent, &project, &profile, &label),
             Command::QuickLaunch { agent, project } => {
                 let label = self.agent_name(&agent);
                 self.launch(&agent, &project, "", &label)
@@ -3208,7 +3256,9 @@ mod tests {
 
         // The renamed agent still launches: the id is the only thing that moved.
         let project = engine.snapshot().projects[0].id.clone();
-        let relaunched = engine.dispatch(Command::Launch {
+        // The first session is still running in the same folder, so the
+        // relaunch confirms past the shared-folder gate (F10-3).
+        let relaunched = engine.dispatch(Command::LaunchAnyway {
             agent: "shell-probe".into(),
             project,
             profile: String::new(),
@@ -4009,18 +4059,113 @@ mod tests {
     }
 
     #[test]
+    fn a_second_session_in_one_folder_warns_then_launches_on_confirm() {
+        // Checklist F10-3: two agents in one checkout share the git index;
+        // the engine holds the second launch until it is confirmed.
+        let dir = temp_dir("shared-folder");
+        let mut engine = engine_at(&dir);
+        let project = engine.snapshot().projects[0].id.clone();
+        let first = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project: project.clone(),
+            profile: String::new(),
+            label: "first".into(),
+        });
+        assert!(
+            matches!(first.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "{first:?}"
+        );
+        let second = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project: project.clone(),
+            profile: String::new(),
+            label: "second".into(),
+        });
+        let EngineEvent::ConfirmSharedFolder { directory } = &second[0] else {
+            panic!("expected the shared-folder warning, got {second:?}");
+        };
+        assert!(
+            !directory.is_empty(),
+            "the warning names the folder users can recognise"
+        );
+        // Confirming the same launch proceeds.
+        let events = engine.dispatch(Command::LaunchAnyway {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "second".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "{events:?}"
+        );
+        // A worktree session never triggers the gate: it is isolated.
+        let worktree_dir = temp_dir("shared-folder-wt");
+        let mut engine = engine_at(&worktree_dir);
+        engine
+            .dispatch(Command::AddProfile {
+                project: None,
+                name: "Isolated".into(),
+                description: String::new(),
+                agent: "shell".into(),
+                worktree: true,
+                readonly: false,
+            })
+            .iter()
+            .for_each(|_| {});
+        engine.dispatch(Command::UseProfile {
+            id: engine.snapshot().profiles[0].id.clone(),
+        });
+        let project = engine.snapshot().projects[0].id.clone();
+        let first = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project: project.clone(),
+            profile: String::new(),
+            label: "plain".into(),
+        });
+        assert!(
+            matches!(first[0], EngineEvent::SessionCreated(_)),
+            "{first:?}"
+        );
+        let second = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: engine.snapshot().profiles[0].id.clone(),
+            label: "worktree".into(),
+        });
+        assert!(
+            !matches!(
+                second.first(),
+                Some(EngineEvent::ConfirmSharedFolder { .. })
+            ),
+            "a worktree profile is isolated: {second:?}"
+        );
+    }
+
+    #[test]
     fn a_broadcast_reaches_only_the_chosen_sessions() {
         let dir = temp_dir("broadcast");
         let mut engine = engine_at(&dir);
         let project = engine.snapshot().projects[0].id.clone();
         let mut ids = Vec::new();
-        for label in ["first", "second"] {
-            let events = engine.dispatch(Command::Launch {
-                agent: "shell".into(),
-                project: project.clone(),
-                profile: String::new(),
-                label: label.into(),
-            });
+        for (index, label) in ["first", "second"].into_iter().enumerate() {
+            let events = if index == 0 {
+                engine.dispatch(Command::Launch {
+                    agent: "shell".into(),
+                    project: project.clone(),
+                    profile: String::new(),
+                    label: label.into(),
+                })
+            } else {
+                // F10-3: the second session in the same folder is launched
+                // deliberately, past the shared-folder confirm.
+                engine.dispatch(Command::LaunchAnyway {
+                    agent: "shell".into(),
+                    project: project.clone(),
+                    profile: String::new(),
+                    label: label.into(),
+                })
+            };
             let EngineEvent::SessionCreated(id) = &events[0] else {
                 panic!("expected a created session");
             };

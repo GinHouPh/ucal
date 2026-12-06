@@ -174,6 +174,14 @@ pub enum Modal {
     ConfirmBroadcast {
         waiting: Vec<String>,
     },
+    /// Launching a second session into a folder that already has one (F10-3).
+    ConfirmSharedFolder {
+        agent: String,
+        project: String,
+        profile: String,
+        label: String,
+        directory: String,
+    },
     ConfirmDelete {
         session: String,
     },
@@ -236,6 +244,7 @@ impl Modal {
             Self::SessionDetails { .. } => "Session details",
             Self::ConfirmStop { .. } => "Stop this session?",
             Self::ConfirmBroadcast { .. } => "Broadcast into waiting sessions?",
+            Self::ConfirmSharedFolder { .. } => "Share the folder?",
             Self::ConfirmDelete { .. } => "Remove this session?",
             Self::ConfirmRemoveProject { .. } => "Remove this project?",
             Self::ConfirmCleanup { .. } => "Remove the worktree?",
@@ -259,6 +268,7 @@ impl Modal {
             Self::SessionDetails { .. } | Self::Help => "Close",
             Self::ConfirmStop { .. } => "Stop session",
             Self::ConfirmBroadcast { .. } => "Send broadcast",
+            Self::ConfirmSharedFolder { .. } => "Launch anyway",
             Self::ConfirmDelete { .. } => "Remove session",
             Self::ConfirmRemoveProject { .. } => "Remove project",
             Self::ConfirmCleanup { .. } => "Remove worktree",
@@ -694,6 +704,9 @@ impl AppState {
                     shown_at: Instant::now(),
                 });
             }
+            // F10-3: the launch was held back; swap the dialog for the
+            // shared-folder confirm so confirming re-sends the same launch.
+            EngineEvent::ConfirmSharedFolder { .. } => {}
             EngineEvent::SessionCreated(id) => self.selected_session = id.clone(),
             EngineEvent::ProjectCreated(id) => self.selected_project = id.clone(),
             EngineEvent::ProjectRemoved(id) => {
