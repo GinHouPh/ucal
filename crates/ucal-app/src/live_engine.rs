@@ -186,6 +186,7 @@ impl LiveEngine {
                 };
                 let view = Session {
                     transcript_hit: false,
+                    exit_code: None,
                     read_only: false,
                     id: format!("h{}", row.id),
                     agent: row
@@ -697,6 +698,7 @@ impl LiveEngine {
             LiveSession {
                 view: Session {
                     transcript_hit: false,
+                    exit_code: None,
                     read_only: false,
                     id: id.clone(),
                     agent: file_name(&row.metadata.command),
@@ -883,7 +885,7 @@ impl LiveEngine {
             .iter()
             .map(|agent| (agent.id.clone(), agent.name.clone()))
             .collect();
-        let mut exited: Vec<(u64, Option<i64>)> = Vec::new();
+        let mut exited: Vec<(u64, Option<i64>, Option<i32>)> = Vec::new();
         for session in &mut self.sessions {
             let Some(status) = self.manager.status(session.core_id) else {
                 continue;
@@ -918,7 +920,14 @@ impl LiveEngine {
                 }
             }
             if mapped == SessionStatus::Exited && session.view.status != SessionStatus::Exited {
-                exited.push((session.core_id, session.stored_id));
+                // The core reports the real exit code; keep it on the view and
+                // file it with the stored row.
+                let code = match status {
+                    CoreStatus::Exited(code) => Some(code),
+                    _ => None,
+                };
+                session.view.exit_code = code;
+                exited.push((session.core_id, session.stored_id, code));
                 if let Some(stored) = session.stored_id {
                     self.store
                         .update_status(stored, PersistedSessionStatus::Exited)
@@ -929,7 +938,12 @@ impl LiveEngine {
             session.view.elapsed = elapsed_text(session.launched_at);
         }
         // File transcripts after the loop: file_transcript needs &mut self.
-        for (core_id, stored) in exited {
+        for (core_id, stored, code) in exited {
+            if let Some(row) = stored {
+                if let Some(code) = code {
+                    self.store.set_session_exit_code(row, code).ok();
+                }
+            }
             if let Some(text) = self.manager.transcript(core_id) {
                 if let Some(row) = stored {
                     self.store.set_session_transcript(row, &text).ok();
@@ -1110,6 +1124,7 @@ impl LiveEngine {
             LiveSession {
                 view: Session {
                     transcript_hit: false,
+                    exit_code: None,
                     read_only,
                     id: id.clone(),
                     agent: agent.to_string(),
@@ -2220,7 +2235,8 @@ fn core_layout(key: &str) -> Option<LiveLayout> {
 
 fn map_status(status: CoreStatus) -> SessionStatus {
     match status {
-        CoreStatus::Running | CoreStatus::Idle => SessionStatus::Running,
+        CoreStatus::Running => SessionStatus::Running,
+        CoreStatus::Idle => SessionStatus::Idle,
         CoreStatus::WaitingForInput => SessionStatus::Waiting,
         CoreStatus::Exited(_) => SessionStatus::Exited,
         CoreStatus::Error => SessionStatus::Error,
@@ -3115,6 +3131,81 @@ mod tests {
         assert_eq!(imported.variables.len(), 1);
         assert!(!imported.variables[0].has_value, "no value travelled");
         let _ = agents_added;
+    }
+
+    #[test]
+    fn an_exiting_session_records_its_exit_code() {
+        // An adapter whose command exits on its own: cmd /c exit 3.
+        let toml = if cfg!(windows) {
+            concat!(
+                "[agents.exit3]\n",
+                "name = \"Exit3\"\n",
+                "executable = \"cmd.exe\"\n",
+                "args = [\"/c\", \"exit 3\"]\n"
+            )
+        } else {
+            concat!(
+                "[agents.exit3]\n",
+                "name = \"Exit3\"\n",
+                "executable = \"sh\"\n",
+                "args = [\"-c\", \"exit 3\"]\n"
+            )
+        };
+        let mut engine = engine_with(toml);
+        let project = engine.snapshot().projects[0].id.clone();
+        engine.dispatch(Command::Launch {
+            agent: "exit3".into(),
+            project,
+            profile: String::new(),
+            label: String::new(),
+        });
+        let id = engine.snapshot().sessions[0].id.clone();
+        assert!(
+            pump_until(&mut engine, |engine| {
+                engine
+                    .snapshot()
+                    .sessions
+                    .iter()
+                    .any(|session| session.id == id && session.status == SessionStatus::Exited)
+            }),
+            "the session never exited"
+        );
+        let exit_code = engine
+            .snapshot()
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+            .map(|session| session.exit_code);
+        assert_eq!(exit_code, Some(Some(3)), "the exit code reaches the view");
+        // And it is filed with the stored row.
+        let stored = engine.store.list_sessions().unwrap();
+        assert!(
+            stored.iter().any(|row| row.exit_code == Some(3)),
+            "the exit code reaches the store: {:?}",
+            stored
+                .iter()
+                .map(|row| (row.id, row.exit_code))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn the_core_idle_state_survives_the_projection() {
+        // The core tracker goes quiet after five seconds; the view must say
+        // Idle instead of collapsing it into Running (which would make a
+        // quiet-but-alive process look busy forever).
+        assert_eq!(
+            map_status(ucal_core::SessionStatus::Idle),
+            SessionStatus::Idle
+        );
+        assert_eq!(
+            map_status(ucal_core::SessionStatus::Running),
+            SessionStatus::Running
+        );
+        assert!(
+            SessionStatus::Idle.is_active(),
+            "an idle process is still alive"
+        );
     }
 
     #[test]

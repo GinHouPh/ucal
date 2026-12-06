@@ -126,6 +126,7 @@ fn toolbar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             let states = [
                 ("all", "All states"),
                 ("running", "Running"),
+                ("idle", "Idle"),
                 ("waiting", "Needs input"),
                 ("done", "Completed"),
                 ("error", "Error"),

@@ -58,6 +58,9 @@ pub struct Agent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionStatus {
     Running,
+    /// The process is alive but has produced no output for a while (the
+    /// core's five-second threshold). Never inferred from waiting patterns.
+    Idle,
     Waiting,
     Done,
     Error,
@@ -69,6 +72,7 @@ impl SessionStatus {
     pub fn key(self) -> &'static str {
         match self {
             Self::Running => "running",
+            Self::Idle => "idle",
             Self::Waiting => "waiting",
             Self::Done => "done",
             Self::Error => "error",
@@ -80,6 +84,7 @@ impl SessionStatus {
     pub fn label(self) -> &'static str {
         match self {
             Self::Running => "Running",
+            Self::Idle => "Idle",
             Self::Waiting => "Needs input",
             Self::Done => "Completed",
             Self::Error => "Error",
@@ -89,7 +94,8 @@ impl SessionStatus {
     }
 
     pub fn is_active(self) -> bool {
-        matches!(self, Self::Running | Self::Waiting)
+        // Idle is a live process too: stopping it asks first.
+        matches!(self, Self::Running | Self::Idle | Self::Waiting)
     }
 }
 
@@ -102,6 +108,9 @@ pub struct Session {
     /// Whether the session's stored terminal history matches the current
     /// sessions-page search (set by the engine, not by the UI).
     pub transcript_hit: bool,
+    /// The process exit code, recorded when a session exits and persisted
+    /// with its stored row. Rows from before the column existed carry None.
+    pub exit_code: Option<i32>,
     pub agent: String,
     pub project: String,
     pub title: String,
@@ -845,6 +854,7 @@ mod tests {
         let snapshot = Snapshot {
             sessions: vec![Session {
                 transcript_hit: false,
+                exit_code: None,
                 read_only: false,
                 id: "s1".into(),
                 agent: "a".into(),

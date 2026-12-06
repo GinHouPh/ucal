@@ -354,6 +354,9 @@ pub fn body(
                 );
                 detail(ui, "Working branch", &found.branch, false);
                 detail(ui, "Started", &found.started, false);
+                if let Some(code) = found.exit_code {
+                    detail(ui, "Exit code", &code.to_string(), false);
+                }
                 if let Some(worktree) = &found.worktree {
                     detail(ui, "Worktree", worktree, false);
                 }

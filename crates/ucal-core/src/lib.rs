@@ -1430,6 +1430,9 @@ pub struct StoredSession {
     pub rows: u16,
     pub cols: u16,
     pub selected: bool,
+    /// The process exit code, recorded when the session exits. Rows from
+    /// before this column existed carry None.
+    pub exit_code: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1690,6 +1693,9 @@ impl SqliteStore {
         if !session_columns.iter().any(|name| name == "transcript") {
             connection.execute_batch("ALTER TABLE sessions ADD COLUMN transcript TEXT;")?;
         }
+        if !session_columns.iter().any(|name| name == "exit_code") {
+            connection.execute_batch("ALTER TABLE sessions ADD COLUMN exit_code INTEGER;")?;
+        }
         if !app_state_columns
             .iter()
             .any(|name| name == "extended_scrollback")
@@ -1812,7 +1818,8 @@ impl SqliteStore {
     pub fn list_sessions(&self) -> Result<Vec<StoredSession>> {
         let mut statement = self.connection.prepare(
             "SELECT id, project_dir, command, args_json, status, rows, cols, selected, profile_id,
-                    worktree_path, worktree_branch, worktree_subdirectory, worktree_removed
+                    worktree_path, worktree_branch, worktree_subdirectory, worktree_removed,
+                    exit_code
              FROM sessions ORDER BY id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -1832,6 +1839,7 @@ impl SqliteStore {
                 row.get::<_, Option<String>>(10)?,
                 row.get::<_, Option<String>>(11)?,
                 row.get::<_, i64>(12)?,
+                row.get::<_, Option<i64>>(13)?,
             ))
         })?;
 
@@ -1851,6 +1859,7 @@ impl SqliteStore {
                 worktree_branch,
                 project_subdirectory,
                 worktree_removed,
+                exit_code,
             ) = row?;
             let worktree_removed = setting_bool(worktree_removed, "removed worktree")?;
             let worktree = match (worktree_path, worktree_branch, project_subdirectory) {
@@ -1880,6 +1889,7 @@ impl SqliteStore {
                 rows,
                 cols,
                 selected: selected != 0,
+                exit_code: exit_code.map(|code| code as i32),
             });
         }
         Ok(sessions)
@@ -2162,6 +2172,15 @@ impl SqliteStore {
     }
 
     /// Stores the terminal history a session left behind when it exited.
+    /// Records a session's process exit code next to its stored row.
+    pub fn set_session_exit_code(&mut self, id: i64, code: i32) -> Result<()> {
+        self.connection.execute(
+            "UPDATE sessions SET exit_code = ?1 WHERE id = ?2",
+            params![code, id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_session_transcript(&mut self, row_id: i64, text: &str) -> Result<()> {
         self.connection.execute(
             "UPDATE sessions SET transcript = ?1 WHERE id = ?2",

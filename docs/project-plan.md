@@ -576,6 +576,18 @@ session's terminal - the rail, top bar and canvas chrome are skipped for
 that mode in the shell - and Esc or the tile's exit button returns to the
 grid; the mode is ephemeral and navigating away clears it.
 
+### Unreleased — the plan review closes its gaps
+
+The plan review found real items behind the docs: Idle status existed in
+the core (tracker, five-second threshold, tests) but the projection
+collapsed it into Running, so the README's promised "idle" never showed;
+both fixed, with an Idle filter option and a seam-mapping test. The exit
+code the core already reported is now persisted (sessions.exit_code) and
+shown in the session details. The PRD's stale "waiting patterns do not
+normalize ANSI" line was corrected, and §23 records sound and
+drag-to-split as deliberate non-goals instead of letting them stay
+half-scoped in the milestone table.
+
 ### Unreleased — density and fullscreen polish
 
 Dogfooding continued: the fullscreen live view had a phantom 36 px strip
@@ -656,6 +668,15 @@ against a real PTY. Tests at 0.5.1: 106 app + 53 core.
 
 ## 23. What is deliberately not done
 
+- Sound: the PRD scoped audible cues into the notification milestone, but
+  the build shipped desktop notifications and in-app notices without
+  sounds, and no sound toggle is exposed. Adding one means choosing and
+  bundling audio assets; until then the PRD's own "unimplemented and not
+  exposed" note stands.
+- Drag-to-split: the live canvas offers layout presets (split 1/2/4, focus)
+  but a session cannot be dragged between panes. The PRD's "drag a session
+  to split" sentence overstates this; the honest statement is preset grids
+  plus per-tile maximise and fullscreen.
 - Terminal tiles keep the dark palette in the light theme (the ANSI colours
   an agent emits are not restyled). Everything else on the old deferral list
   has since landed: the read-only profile flag now drives the launch (an

@@ -13,6 +13,8 @@ fn status_colors(status: crate::engine::SessionStatus) -> (Color32, Color32) {
     use crate::engine::SessionStatus::*;
     match status {
         Running => (GREEN(), GREEN_BG()),
+        // Idle: alive but quiet - a calmer blue-grey than Running's green.
+        Idle => (BADGE_DONE_TEXT(), BADGE_DONE_BG()),
         Waiting => (AMBER(), AMBER_BG()),
         Done | Exited | Interrupted => (BADGE_DONE_TEXT(), BADGE_DONE_BG()),
         Error => (RED(), RED_BG()),

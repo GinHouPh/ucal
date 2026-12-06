@@ -124,6 +124,7 @@ impl MockEngine {
         self.sessions.insert(
             0,
             Session {
+                exit_code: None,
                 read_only: false,
                 transcript_hit: false,
                 id: id.clone(),
@@ -251,6 +252,7 @@ impl Engine for MockEngine {
                 self.sessions.insert(
                     0,
                     Session {
+                        exit_code: None,
                         read_only: false,
                         transcript_hit: false,
                         id: id.clone(),
@@ -800,6 +802,7 @@ fn demo_terminal(session: &Session, rows: u16, cols: u16) -> TerminalGrid {
             &style(Some(theme::TERM_AMBER), true),
         ),
         SessionStatus::Running => write_line(&mut grid, &mut row, "→ working", &code),
+        SessionStatus::Idle => write_line(&mut grid, &mut row, "· quiet", &dim),
         SessionStatus::Exited => write_line(
             &mut grid,
             &mut row,
@@ -987,6 +990,7 @@ fn style(foreground: Option<eframe::egui::Color32>, bold: bool) -> TerminalCell 
 fn seed_sessions() -> Vec<Session> {
     vec![
         Session {
+            exit_code: None,
             read_only: false,
             transcript_hit: false,
             id: "s1".into(),
@@ -1003,6 +1007,7 @@ fn seed_sessions() -> Vec<Session> {
             worktree: None,
         },
         Session {
+            exit_code: None,
             read_only: false,
             transcript_hit: false,
             id: "s2".into(),
@@ -1019,6 +1024,7 @@ fn seed_sessions() -> Vec<Session> {
             worktree: None,
         },
         Session {
+            exit_code: None,
             read_only: false,
             transcript_hit: false,
             id: "s3".into(),
@@ -1035,6 +1041,7 @@ fn seed_sessions() -> Vec<Session> {
             worktree: None,
         },
         Session {
+            exit_code: None,
             read_only: false,
             transcript_hit: false,
             id: "s4".into(),

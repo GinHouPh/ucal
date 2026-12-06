@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Idle status (F4): a live process that produces no output for five seconds
+  shows Idle (the core already had the threshold - the projection was
+  collapsing it into Running, so a quiet-but-alive session looked busy
+  forever). New output returns it to Running; the sessions-page filter and
+  the status badge know it; it counts as an active process for
+  stop-confirmation.
+- Exit code: when a session exits, its real exit code is captured from the
+  PTY, shown in the session details, and filed with the stored row
+  (sessions.exit_code column + migration).
+
 ### Changed
 
 - Focusing a session no longer teleports to the Overview: the selection is
