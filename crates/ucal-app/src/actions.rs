@@ -196,8 +196,10 @@ impl AppState {
                     self.modal = Some(Modal::ConfirmBroadcast { waiting });
                 }
             }
-            Action::ReloadRegistry => { self.dispatch(Command::ReloadRegistry); }
-    Action::LaunchAgent => self.modal = Some(self.launch_modal()),
+            Action::ReloadRegistry => {
+                self.dispatch(Command::ReloadRegistry);
+            }
+            Action::LaunchAgent => self.modal = Some(self.launch_modal()),
             Action::Maximize(id) => {
                 self.selected_session = id.clone();
                 self.focused_tile = Some(id.clone());

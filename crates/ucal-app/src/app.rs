@@ -941,15 +941,17 @@ args = []
         let path = dir.join("agents.toml");
         std::fs::write(
             &path,
-            format!("[agents.one]
+            format!(
+                "[agents.one]
 name = \"One\"
 executable = \"{executable}\"
 args = []
-"),
+"
+            ),
         )
         .unwrap();
-        let registry = ucal_core::AgentRegistry::parse(&std::fs::read_to_string(&path).unwrap())
-            .unwrap();
+        let registry =
+            ucal_core::AgentRegistry::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let store = ucal_core::SqliteStore::open(dir.join("app.sqlite3")).unwrap();
         let engine =
             crate::live_engine::LiveEngine::with_registry_path(store, registry, path.clone());
