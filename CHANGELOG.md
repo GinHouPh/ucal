@@ -1,5 +1,20 @@
 # Changelog
 
+### Interface changes from dogfooding
+
+- The right-hand session inspector is gone: it duplicated the session
+  details modal and boxed the canvas in. The modal keeps the content; the
+  live grid gains the room.
+- The sidebar is resizable (drag its edge, 180-420 points, remembered for
+  the run) and collapsible from a dedicated top-bar toggle; a 12px gutter
+  separates the sidebar from the content.
+- Every page is now a tab - Sessions, Compare, Agents, History, Overview,
+  All sessions, Projects, Profiles, Settings - in a horizontally scrollable
+  top-bar strip, so nothing hides behind an overflow menu any more.
+- Fullscreen works from the Focus layout: the focused tile fills the window
+  edge to edge (previously only a maximized tile could go fullscreen), with
+  Esc or the tile button leaving it.
+
 ## Unreleased
 
 ### Interface polish (ux-visual audit)

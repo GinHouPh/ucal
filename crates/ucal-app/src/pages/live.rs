@@ -9,7 +9,10 @@ use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, Vec2};
 
 pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     let maximized = app.maximized_session.is_some();
-    let fullscreen = app.live_fullscreen && maximized;
+    // Fullscreen engages for any single-pane view: a maximized tile or the
+    // Focus layout (the focused tile fills the window edge to edge).
+    let single = maximized || app.layout_mode == LayoutMode::Focus;
+    let fullscreen = app.live_fullscreen && single;
     // Surface rects are rebuilt while painting below. Last frame's entries
     // are kept until overwritten: drag-stop handling needs the full set of
     // tile rects while it runs, before the loop has repainted them all.
@@ -127,8 +130,18 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         // terminal here.
     }
 
-    let sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
-    let padding = if maximized { 0.0 } else { 10.0 };
+    let mut sessions = app.live_sessions().into_iter().cloned().collect::<Vec<_>>();
+    // The Focus layout shows the focused tile; fullscreen then fills the
+    // window with that same session.
+    if !maximized && app.layout_mode == LayoutMode::Focus {
+        if let Some(id) = app.single_pane_session() {
+            if let Some(pos) = sessions.iter().position(|session| session.id == id) {
+                let focused = sessions.remove(pos);
+                sessions.insert(0, focused);
+            }
+        }
+    }
+    let padding = if maximized || fullscreen { 0.0 } else { 10.0 };
     // Fullscreen has no controls strip: the tile owns the canvas outright.
     let grid_top = if fullscreen {
         canvas.top() + 1.0
@@ -248,6 +261,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 );
             }
         }
-        live_tile(ui, app, session, maximized, rect, actions);
+        let tile_maximized = maximized || (fullscreen && index == 0);
+        live_tile(ui, app, session, tile_maximized, rect, actions);
     }
 }

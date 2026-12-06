@@ -653,7 +653,6 @@ pub fn body(
                 "Sessions / Compare / Agents / History",
             );
             shortcut(ui, "Alt + N", "New session");
-            shortcut(ui, "i", "Toggle session details panel");
             shortcut(ui, "[ and ]", "Previous / next pane");
             shortcut(ui, "Enter / Esc", "Confirm / close dialog");
             shortcut(ui, "Click session card", "Focus session");

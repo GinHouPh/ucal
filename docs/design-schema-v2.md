@@ -429,10 +429,10 @@ name in the UI.
 | v2 surface | Port plan |
 |---|---|
 | Tokens, both themes | Replace `theme.rs` palette tables; IBM Plex Mono **if bundleable** — fallback stack otherwise (no font download at runtime) |
-| Top bar + tabs | Replace rail navigation; chords `g s/c/a/h` join the existing handler |
+| Top bar + tabs | Replace rail navigation; chords `g s/c/a/h` join the existing handler. Port deviation: every page is a tab (nine) in a horizontally scrollable strip, so no overflow menu exists |
 | Sidebar | Rebuild rail as projects→sessions list + agent quick-launch + honesty footer |
 | Sessions grid | Live canvas moves inside the Sessions tab; layout switcher seg in the top bar; `lw` layout is new |
-| Inspector | New 300 px right panel (toggle `i`); real pid/uptime/timeline; Files changed renders the §10 refusal |
+| Inspector | Built as designed, then **removed by product decision**: the details modal carries the content, the canvas gains the room (§10 refusals still stand) |
 | Status bar | New 26 px bottom panel; shape-encoded status counts |
 | Status vocabulary | Extend `status_badge` with shape variants (pulse/halo/hollow/diamond) |
 | Compare | New view on UCAL-owned data only (§10 subset) |

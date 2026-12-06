@@ -273,10 +273,6 @@ pub struct AppState {
     pub tile_surfaces: HashMap<String, (Rect, f32, f32)>,
     pub mouse_buttons_down: u8,
     pub mouse_wheel_remainder: f32,
-    /// Schema v2: the persistent right-hand session details panel (300 px),
-    /// toggled with `i`. Ephemeral: the prototype persists it, the port starts
-    /// open every run.
-    pub inspector: bool,
     /// Schema v2 Compare view: the sessions picked for comparison.
     pub compare_sel: Vec<String>,
     /// Schema v2 `g`-chord: when `g` was pressed, if a second key may finish
@@ -312,7 +308,6 @@ impl AppState {
             page: Page::Overview,
             live_fullscreen: false,
             dragging_session: None,
-            inspector: true,
             compare_sel: Vec::new(),
             chord_at: None,
             sidebar_collapsed: snapshot.sidebar_collapsed,
@@ -466,6 +461,27 @@ impl AppState {
         self.snapshot.focused(&self.selected_session)
     }
 
+    /// The session that owns the single-pane view: the maximized tile, or - in
+    /// the Focus layout - the focused tile, else the first visible session.
+    /// Fullscreen engages exactly when this returns a session, which is why the
+    /// Focus layout can go fullscreen too.
+    pub fn single_pane_session(&self) -> Option<String> {
+        if let Some(id) = self.maximized_session.clone() {
+            return Some(id);
+        }
+        if self.layout_mode != LayoutMode::Focus {
+            return None;
+        }
+        if let Some(id) = self.focused_tile.clone() {
+            if self.snapshot.session(&id).is_some() {
+                return Some(id);
+            }
+        }
+        self.snapshot
+            .live_sessions(&self.live_project, None)
+            .first()
+            .map(|session| session.id.clone())
+    }
     /// `renderSessions` filtering: status + project + case-insensitive text.
     /// The usage rows of the last `days` days, aggregated per agent.
     pub fn usage_last_days(&self, days: u32) -> Vec<crate::engine::UsageRow> {
@@ -972,14 +988,28 @@ args = []
     }
 
     #[test]
-    fn the_inspector_toggles_and_compare_selection_flips() {
+    fn fullscreen_engages_for_the_focus_layout() {
         let mut app = AppState::default();
-        assert!(app.inspector);
-        app.apply(Action::ToggleInspector);
-        assert!(!app.inspector);
-        app.apply(Action::ToggleInspector);
-        assert!(app.inspector);
+        let project = app.projects()[0].id.clone();
+        app.apply(Action::GoLive(project));
+        // Focus layout: no tile is maximized.
+        app.apply(Action::SetLayout(LayoutMode::Focus));
+        assert!(app.maximized_session.is_none());
+        // The single-pane view resolves to the focused tile, else the first
+        // visible session - that is the session fullscreen fills with.
+        let target = app.single_pane_session().expect("focus shows one session");
+        app.apply(Action::ToggleLiveFullscreen);
+        assert!(app.live_fullscreen);
+        assert_eq!(app.single_pane_session().as_deref(), Some(target.as_str()));
+        // Leaving fullscreen clears the flag, not the layout.
+        app.apply(Action::ToggleLiveFullscreen);
+        assert!(!app.live_fullscreen);
+        assert_eq!(app.layout_mode, LayoutMode::Focus);
+    }
 
+    #[test]
+    fn compare_selection_flips() {
+        let mut app = AppState::default();
         let id = app.sessions()[0].id.clone();
         assert!(
             app.compare_sel.is_empty(),

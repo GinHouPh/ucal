@@ -9,7 +9,6 @@ mod cards;
 mod chrome;
 mod collections;
 mod engine;
-mod inspector;
 mod live_engine;
 mod mock_engine;
 mod modal_forms;
@@ -18,6 +17,7 @@ mod pages;
 mod profile_secrets;
 mod rail;
 mod sounds;
+mod statusbar;
 mod terminal;
 mod terminal_input;
 mod theme;
@@ -119,9 +119,6 @@ impl eframe::App for UcalApp {
                     }
                 }
             }
-            if ctx.input(|input| input.key_pressed(egui::Key::I)) {
-                actions.push(Action::ToggleInspector);
-            }
             // `?` (Shift+Slash) opens the shortcut list, like the prototype.
             if ctx.input(|input| {
                 input
@@ -166,9 +163,10 @@ impl eframe::App for UcalApp {
         ctx.layer_painter(egui::LayerId::background())
             .rect_filled(ctx.content_rect(), 0, BG());
 
-        // Schema v2 shell: 46px top bar with the view tabs, 262px sidebar,
-        // 300px inspector, 24px status bar. The fullscreen live view keeps
-        // only its tile.
+        // Shell: 46px top bar with the scrollable view tabs, a collapsible
+        // and resizable sidebar, a 26px status bar, and a 12px gutter between
+        // the sidebar and the content. The fullscreen live view keeps only
+        // its tile.
         let fullscreen_live = self.state.live_fullscreen && self.state.page == Page::Live;
         if !fullscreen_live {
             egui::TopBottomPanel::top("ucal-top")
@@ -185,34 +183,27 @@ impl eframe::App for UcalApp {
 
             if !self.state.sidebar_collapsed {
                 egui::SidePanel::left("ucal-rail")
-                    .exact_width(262.0)
-                    .resizable(false)
+                    .resizable(true)
+                    .default_width(262.0)
+                    .width_range(180.0..=420.0)
                     .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin {
                         left: 0,
                         right: 0,
                         top: 8,
                         bottom: 12,
                     }))
+                    // egui remembers the dragged width in-session; the
+                    // default applies on the first frame of a run.
                     .show(ctx, |ui| {
                         rail::sidebar(&mut self.state, ui, &mut actions);
                     });
             }
 
-            if self.state.inspector {
-                egui::SidePanel::right("ucal-inspector")
-                    .exact_width(300.0)
-                    .resizable(false)
-                    .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
-                    .show(ctx, |ui| {
-                        inspector::inspector(&mut self.state, ui, &mut actions);
-                    });
-            }
-
             egui::TopBottomPanel::bottom("ucal-sbar")
-                .exact_height(24.0)
+                .exact_height(26.0)
                 .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
                 .show(ctx, |ui| {
-                    inspector::status_bar(&mut self.state, ui);
+                    statusbar::status_bar(&mut self.state, ui);
                     ui.painter().hline(
                         ui.max_rect().x_range(),
                         ui.max_rect().top() + 0.5,
@@ -222,7 +213,12 @@ impl eframe::App for UcalApp {
         }
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG()))
+            .frame(Frame::new().fill(BG()).inner_margin(Margin {
+                left: if self.state.sidebar_collapsed { 0 } else { 12 },
+                right: 0,
+                top: 0,
+                bottom: 0,
+            }))
             .show(ctx, |ui| {
                 if let Some(error) = self.state.snapshot.error.clone() {
                     crate::widgets::pad(ui, 28, 8, |ui| {
@@ -340,29 +336,58 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         text(ui, "Universal CLI Agent Launcher", sans(10.5), DIM());
     }
 
-    // View tabs (schema 5.1): Sessions, Compare, Agents, History.
+    // View tabs: every page is a tab; the strip scrolls horizontally when the
+    // window is narrow, so nothing hides behind an overflow menu. The four
+    // `g`-chord views carry their hints.
     ui.add_space(6.0);
-    let tabs: [(Page, &str, &str, &str); 4] = [
-        (Page::Live, "\u{25A6}", "Sessions", "g s"),
-        (Page::Compare, "\u{21C4}", "Compare", "g c"),
-        (Page::Agents, "\u{25C7}", "Agents", "g a"),
-        (Page::Activity, "\u{25F7}", "History", "g h"),
+    let tabs: [(Page, &str, &str, Option<&str>); 9] = [
+        (Page::Live, "\u{25A6}", "Sessions", Some("g s")),
+        (Page::Compare, "\u{21C4}", "Compare", Some("g c")),
+        (Page::Agents, "\u{25C7}", "Agents", Some("g a")),
+        (Page::Activity, "\u{25F7}", "History", Some("g h")),
+        (Page::Overview, "\u{25EB}", "Overview", None),
+        (Page::Sessions, "\u{25A6}", "All sessions", None),
+        (Page::Projects, "\u{25AF}", "Projects", None),
+        (Page::Profiles, "\u{25C8}", "Profiles", None),
+        (Page::Settings, "\u{2699}", "Settings", None),
     ];
-    for (page, glyph, label, hint) in tabs {
-        let active = app.page == page;
-        let tab_rect = tab_button(ui, glyph, label, hint, active);
-        if ui
-            .interact(tab_rect, egui::Id::new(("ucal-tab", label)), Sense::click())
-            .clicked()
-        {
-            actions.push(Action::Go(page));
-        }
-    }
+    // Reserve room for the right-hand cluster (window buttons, toggles, the
+    // layout switcher and the palette trigger) so the strip takes the rest.
+    let reserved = 490.0;
+    let strip_width = (ui.available_width() - reserved).max(120.0);
+    ui.allocate_ui(egui::Vec2::new(strip_width, height), |ui| {
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (page, glyph, label, hint) in tabs {
+                    let active = app.page == page;
+                    let tab_rect = tab_button(ui, glyph, label, hint.unwrap_or(""), active);
+                    if ui
+                        .interact(tab_rect, egui::Id::new(("ucal-tab", label)), Sense::click())
+                        .clicked()
+                    {
+                        actions.push(Action::Go(page));
+                    }
+                }
+            });
+    });
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         chrome::window_buttons(ui, &ctx);
         ui.add_space(4.0);
+        // Sidebar collapse toggle.
+        if icon_button(
+            ui,
+            if app.sidebar_collapsed {
+                "\u{00BB}"
+            } else {
+                "\u{00AB}"
+            },
+        ) {
+            actions.push(Action::ToggleSidebar);
+        }
         // Theme toggle.
         if icon_button(
             ui,
@@ -379,9 +404,6 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             actions.push(Action::Notifications);
         }
         // Inspector toggle (i).
-        if icon_button_active(ui, "\u{25EC}", app.inspector) {
-            actions.push(Action::ToggleInspector);
-        }
         // Broadcast: the bar lives on the Sessions grid.
         if icon_button_active(ui, "\u{21C9}", app.page == Page::Live) {
             actions.push(Action::Go(Page::Live));
@@ -428,36 +450,6 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         if palette_trigger(ui) {
             actions.push(Action::Palette);
         }
-        // Overflow: the pages the v2 schema leaves to v1 (Overview, All
-        // sessions, Projects, Profiles, Settings).
-        ui.menu_button("\u{22EF}", |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let more: [(Page, &str); 5] = [
-                (Page::Overview, "Overview"),
-                (Page::Sessions, "All sessions"),
-                (Page::Projects, "Projects"),
-                (Page::Profiles, "Profiles"),
-                (Page::Settings, "Settings"),
-            ];
-            for (page, label) in more {
-                if ui.button(label).clicked() {
-                    actions.push(Action::Go(page));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui
-                .button(if app.sidebar_collapsed {
-                    "Show sidebar"
-                } else {
-                    "Hide sidebar"
-                })
-                .clicked()
-            {
-                actions.push(Action::ToggleSidebar);
-                ui.close();
-            }
-        });
     });
 }
 

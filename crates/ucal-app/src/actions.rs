@@ -72,8 +72,6 @@ pub enum Action {
     SetProjectFilter(String),
     SetLiveProject(String),
     SetLayout(LayoutMode),
-    /// Toggle the right-hand session details panel (the `i` key).
-    ToggleInspector,
     /// Add or remove a session from the Compare view selection.
     CompareToggle(String),
     /// Step the focused pane through the visible grid (`[` / `]`).
@@ -115,7 +113,6 @@ impl AppState {
                     self.notify(format!("Focused {}", session.title));
                 }
             }
-            Action::ToggleInspector => self.inspector = !self.inspector,
             Action::CompareToggle(id) => {
                 if let Some(index) = self.compare_sel.iter().position(|sel| *sel == id) {
                     self.compare_sel.remove(index);
