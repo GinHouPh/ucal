@@ -636,6 +636,9 @@ pub enum Command {
         profile: String,
         label: String,
     },
+    /// Re-read agents.toml from disk (checklist F1-5). Hot reload is not
+    /// planned; this is the documented manual step.
+    ReloadRegistry,
     QuickLaunch {
         agent: String,
         project: String,

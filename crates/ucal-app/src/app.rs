@@ -926,6 +926,66 @@ args = []
     }
 
     #[test]
+    fn a_palette_reload_rereads_the_registry_file() {
+        // Checklist F1-5: the documented reload step re-reads agents.toml.
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-reload-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let executable = if cfg!(windows) { "cmd.exe" } else { "sh" };
+        let path = dir.join("agents.toml");
+        std::fs::write(
+            &path,
+            format!("[agents.one]
+name = \"One\"
+executable = \"{executable}\"
+args = []
+"),
+        )
+        .unwrap();
+        let registry = ucal_core::AgentRegistry::parse(&std::fs::read_to_string(&path).unwrap())
+            .unwrap();
+        let store = ucal_core::SqliteStore::open(dir.join("app.sqlite3")).unwrap();
+        let engine =
+            crate::live_engine::LiveEngine::with_registry_path(store, registry, path.clone());
+        let mut app = AppState::new(Box::new(engine), "live");
+        assert!(app.snapshot.agents.iter().any(|agent| agent.id == "one"));
+        // Edit the file on disk, then reload through the palette action.
+        std::fs::write(
+            &path,
+            format!(
+                "[agents.one]
+name = \"One\"
+executable = \"{executable}\"
+args = []
+[agents.two]
+name = \"Two\"
+executable = \"{executable}\"
+args = []
+"
+            ),
+        )
+        .unwrap();
+        app.apply(Action::ReloadRegistry);
+        assert!(
+            app.snapshot.agents.iter().any(|agent| agent.id == "two"),
+            "the reloaded registry reached the snapshot"
+        );
+        // A broken file is refused and leaves the registry as it was.
+        std::fs::write(&path, "not toml at all = = =").unwrap();
+        app.apply(Action::ReloadRegistry);
+        assert!(
+            app.snapshot.agents.iter().any(|agent| agent.id == "two"),
+            "a refused reload keeps the previous registry"
+        );
+    }
+
+    #[test]
     fn broadcasting_into_a_waiting_session_asks_first() {
         // Checklist F9-3: a session that is waiting for input may be mid
         // question; the broadcast names it before sending.

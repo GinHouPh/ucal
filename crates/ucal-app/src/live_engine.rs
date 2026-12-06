@@ -283,6 +283,36 @@ impl LiveEngine {
             .map_err(|error| error.to_string())
     }
 
+    /// Checklist F1-5: re-reads agents.toml from disk. Hot reload is not
+    /// planned; the palette action is the documented manual step.
+    fn reload_registry(&mut self) -> Vec<EngineEvent> {
+        let text = match std::fs::read_to_string(&self.registry_path) {
+            Ok(text) => text,
+            Err(error) => {
+                return vec![EngineEvent::Error(format!(
+                    "Could not read {}: {error}",
+                    self.registry_path.display()
+                ))]
+            }
+        };
+        match AgentRegistry::parse(&text) {
+            Ok(registry) => {
+                let count = registry.agents.len();
+                self.registry = registry;
+                self.reload_agents();
+                self.reload_profiles();
+                vec![EngineEvent::Toast(format!(
+                    "Registry reloaded from {}: {count} agent(s).",
+                    self.registry_path.display()
+                ))]
+            }
+            Err(error) => vec![EngineEvent::Error(format!(
+                "{} was left as it was: {error}",
+                self.registry_path.display()
+            ))],
+        }
+    }
+
     fn reload_agents(&mut self) {
         let versions = self.versions.clone();
         let mut agents: Vec<Agent> = self
@@ -1468,6 +1498,7 @@ impl Engine for LiveEngine {
                 profile,
                 label,
             } => self.launch_confirmed(&agent, &project, &profile, &label),
+            Command::ReloadRegistry => self.reload_registry(),
             Command::QuickLaunch { agent, project } => {
                 let label = self.agent_name(&agent);
                 self.launch(&agent, &project, "", &label)

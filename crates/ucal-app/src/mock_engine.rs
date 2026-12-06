@@ -247,6 +247,9 @@ impl Engine for MockEngine {
                 let _ = profile;
                 self.launch(&agent, &project, &label)
             }
+            Command::ReloadRegistry => vec![EngineEvent::Toast(
+                "The mock registry is always current.".into(),
+            )],
             Command::QuickLaunch { agent, project } => {
                 if !self.agents.iter().any(|entry| entry.id == agent)
                     || !self.projects.iter().any(|entry| entry.id == project)

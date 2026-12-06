@@ -117,6 +117,11 @@ pub fn palette_entries(app: &AppState) -> Vec<PaletteEntry> {
         action: crate::actions::Action::Go(Page::Live),
     });
     entries.push(PaletteEntry {
+        label: "Reload the agent registry from agents.toml".to_string(),
+        hint: "Reload",
+        action: crate::actions::Action::ReloadRegistry,
+    });
+    entries.push(PaletteEntry {
         label: "New project workspace".to_string(),
         hint: "Create",
         action: crate::actions::Action::OpenModal(Modal::AddProject {
@@ -855,6 +860,7 @@ mod palette_tests {
         let hints: Vec<&str> = entries.iter().map(|entry| entry.hint).collect();
         assert!(hints.contains(&"Layout"), "layout presets are listed");
         assert!(hints.contains(&"Broadcast"), "broadcast is listed");
+        assert!(hints.contains(&"Reload"), "the registry reload is listed");
         assert!(
             entries
                 .iter()

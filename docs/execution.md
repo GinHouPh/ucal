@@ -77,8 +77,13 @@ listed task.
   a_profile_variable_overrides_the_agent_env,
   an_agent_working_directory_wins_over_the_project (plus a
   SessionManager::metadata accessor for the assertion).
-- [ ] **B10 (F1-5)** Documented reload step: a `Reload registry` palette action that
+- [x] **B10 (F1-5)** Documented reload step: a `Reload registry` palette action that
   re-reads `agents.toml` (+ README wording). Hot reload not planned.
+  Done: Command::ReloadRegistry re-parses the file at registry_path; a parse
+  error refuses and keeps the previous registry; the palette gains "Reload the
+  agent registry from agents.toml"; README documents the step. Tests:
+  a_palette_reload_rereads_the_registry_file (edit, reload, broken file
+  refused) and the Reload hint in every_core_action_is_in_the_palette.
 - [ ] **B11 (F2-6)** Launch tests for paths with spaces and Unicode (project dir with
   `"test dir"`/Unicode through the real PTY; assert the child's cwd).
 - [ ] **B12 (F6-2)** Moved/deleted project folder: snapshot marks the project

@@ -55,6 +55,10 @@ exist: there is no collector and terminal content is never captured.
   live), keyboard/paste/copy and mouse-report translation.
 - **Agents**: registry in `agents.toml` with atomic validated writes, version
   checks, enable/disable, and renaming that moves referencing profiles with it.
+  The registry is read at startup; after editing the file by hand, run
+  **Reload the agent registry from agents.toml** in the command palette
+  (Ctrl+K) to re-read it - invalid entries are refused with the agent id and
+  key named, and the previous registry stays active.
 - **Profiles**: reusable launch presets with extra argv, a project override,
   git-worktree isolation, and environment variables whose values live only in
   the OS keychain (Windows Credential Manager, macOS Keychain, Secret Service).
