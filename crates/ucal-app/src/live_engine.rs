@@ -3272,8 +3272,9 @@ mod tests {
             "the canary never reached the keychain"
         );
 
-        // Launch a session so the app writes everything a normal run writes,
-        // then export its transcript too.
+        // Launch a session so the app writes everything a normal run writes.
+        // The shell stays interactive on every platform, so do not wait for an
+        // exit - give it a moment, then export the live transcript.
         let project = engine.snapshot().projects[0].id.clone();
         engine.dispatch(Command::Launch {
             agent: "shell".into(),
@@ -3281,13 +3282,8 @@ mod tests {
             profile: profile_id,
             label: String::new(),
         });
-        pump_until(&mut engine, |engine| {
-            engine
-                .snapshot()
-                .sessions
-                .first()
-                .is_some_and(|session| !session.status.is_active())
-        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        engine.tick();
         let events = engine.dispatch(Command::ExportTranscript {
             id: engine.snapshot().sessions[0].id.clone(),
         });

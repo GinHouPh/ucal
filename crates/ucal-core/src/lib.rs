@@ -3859,7 +3859,8 @@ mod tests {
         panic!("the child never reported a pid");
     }
 
-    /// True when `pid` is a live process on this machine.
+    /// True when `pid` is a live process on this machine. Unix zombies count
+    /// as dead: `kill -0` succeeds on them, so read the state instead.
     fn process_alive(pid: u32) -> bool {
         if cfg!(windows) {
             let output = std::process::Command::new("tasklist")
@@ -3870,12 +3871,28 @@ mod tests {
                 .expect("tasklist runs");
             let text = String::from_utf8_lossy(&output.stdout);
             text.contains(&pid.to_string())
+        } else if std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            // Linux: the stat file's third field is the state letter.
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            match stat.split_whitespace().nth(2) {
+                Some(state) => state != "Z",
+                None => false,
+            }
         } else {
-            std::process::Command::new("kill")
-                .arg("-0")
+            // macOS and the BSDs: `ps -o stat=` prints the state letter.
+            let output = std::process::Command::new("ps")
+                .arg("-o")
+                .arg("stat=")
+                .arg("-p")
                 .arg(pid.to_string())
-                .output()
-                .is_ok_and(|output| output.status.success())
+                .output();
+            match output {
+                Ok(output) if output.status.success() => {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    !text.trim_start().starts_with('Z')
+                }
+                _ => false,
+            }
         }
     }
 
