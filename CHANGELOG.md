@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-12-05
 
 ### The v2 interface (schema v2, `docs/design-schema-v2.md`)
 
