@@ -440,6 +440,16 @@ pub fn body(
                 ),
             );
         }
+        Modal::ConfirmBroadcast { waiting } => {
+            hint(
+                ui,
+                &format!(
+                    "{} still waiting for input: {}. Sending now answers the agent mid-question. Send anyway?",
+                    if waiting.len() == 1 { "This session is" } else { "These sessions are" },
+                    waiting.join(", ")
+                ),
+            );
+        }
         Modal::ConfirmDelete { session } => {
             let title = app
                 .session(session)

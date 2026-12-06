@@ -169,6 +169,11 @@ pub enum Modal {
     ConfirmStop {
         session: String,
     },
+    /// Broadcasting into a session that is waiting for input may answer the
+    /// agent mid-question, so it names the affected sessions first (F9-3).
+    ConfirmBroadcast {
+        waiting: Vec<String>,
+    },
     ConfirmDelete {
         session: String,
     },
@@ -230,6 +235,7 @@ impl Modal {
             Self::AddProfile { .. } => "Create session profile",
             Self::SessionDetails { .. } => "Session details",
             Self::ConfirmStop { .. } => "Stop this session?",
+            Self::ConfirmBroadcast { .. } => "Broadcast into waiting sessions?",
             Self::ConfirmDelete { .. } => "Remove this session?",
             Self::ConfirmRemoveProject { .. } => "Remove this project?",
             Self::ConfirmCleanup { .. } => "Remove the worktree?",
@@ -252,6 +258,7 @@ impl Modal {
             Self::AddProfile { .. } => "Save profile",
             Self::SessionDetails { .. } | Self::Help => "Close",
             Self::ConfirmStop { .. } => "Stop session",
+            Self::ConfirmBroadcast { .. } => "Send broadcast",
             Self::ConfirmDelete { .. } => "Remove session",
             Self::ConfirmRemoveProject { .. } => "Remove project",
             Self::ConfirmCleanup { .. } => "Remove worktree",
@@ -903,6 +910,45 @@ args = []
             .map(|row| grid.row_text(row))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn broadcasting_into_a_waiting_session_asks_first() {
+        // Checklist F9-3: a session that is waiting for input may be mid
+        // question; the broadcast names it before sending.
+        let mut app = AppState::default();
+        let waiting = app
+            .sessions()
+            .iter()
+            .find(|session| session.status == SessionStatus::Waiting)
+            .map(|session| session.id.clone())
+            .expect("the mock has a waiting session");
+        app.broadcast_text = "hello there".into();
+        app.broadcast_targets = vec![waiting.clone()];
+        app.apply(Action::Broadcast);
+        match &app.modal {
+            Some(Modal::ConfirmBroadcast { waiting: named }) => {
+                assert_eq!(named.len(), 1, "the modal names the waiting session");
+            }
+            other => panic!("expected a broadcast confirm modal, got {other:?}"),
+        }
+        // Confirming sends it and closes the dialog.
+        app.apply(Action::ConfirmModal);
+        assert!(app.modal.is_none());
+
+        // A running-only selection sends without asking.
+        let running = app
+            .sessions()
+            .iter()
+            .find(|session| matches!(session.status, SessionStatus::Running))
+            .map(|session| session.id.clone())
+            .expect("the mock has a running session");
+        app.broadcast_targets = vec![running];
+        app.apply(Action::Broadcast);
+        assert!(
+            app.modal.is_none(),
+            "no confirm needed for running sessions"
+        );
     }
 
     #[test]

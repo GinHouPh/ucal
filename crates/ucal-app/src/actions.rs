@@ -3,6 +3,7 @@
 
 use crate::app::{AppState, LayoutMode, Modal, Page};
 use crate::engine::{Command, EngineEvent};
+use crate::engine::{Session, SessionStatus};
 
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -157,9 +158,41 @@ impl AppState {
                 self.dispatch(Command::QuickLaunch { agent, project });
             }
             Action::Broadcast => {
-                let text = self.broadcast_text.clone();
-                let targets = self.broadcast_targets.clone();
-                self.dispatch(Command::Broadcast { text, targets });
+                let text = self.broadcast_text.trim().to_owned();
+                if text.is_empty() {
+                    self.dispatch(Command::Broadcast {
+                        text,
+                        targets: Vec::new(),
+                    });
+                    return;
+                }
+                // F9-3: a session waiting for input may be mid-question;
+                // naming the affected sessions before the send asks first.
+                let chosen: Vec<&Session> = if self.broadcast_targets.is_empty() {
+                    self.sessions()
+                        .iter()
+                        .filter(|session| session.status.is_active())
+                        .collect()
+                } else {
+                    self.sessions()
+                        .iter()
+                        .filter(|session| {
+                            self.broadcast_targets.contains(&session.id)
+                                && session.status.is_active()
+                        })
+                        .collect()
+                };
+                let waiting: Vec<String> = chosen
+                    .iter()
+                    .filter(|session| session.status == SessionStatus::Waiting)
+                    .map(|session| session.title.clone())
+                    .collect();
+                if waiting.is_empty() {
+                    let targets = self.broadcast_targets.clone();
+                    self.dispatch(Command::Broadcast { text, targets });
+                } else {
+                    self.modal = Some(Modal::ConfirmBroadcast { waiting });
+                }
             }
             Action::LaunchAgent => self.modal = Some(self.launch_modal()),
             Action::Maximize(id) => {
@@ -554,6 +587,11 @@ impl AppState {
             Modal::Palette { .. } => {} // the palette runs its own selection
             Modal::ConfirmStop { session } => {
                 self.dispatch(Command::StopSession { id: session });
+            }
+            Modal::ConfirmBroadcast { .. } => {
+                let text = self.broadcast_text.clone();
+                let targets = self.broadcast_targets.clone();
+                self.dispatch(Command::Broadcast { text, targets });
             }
             Modal::ConfirmDelete { session } => {
                 self.dispatch(Command::DeleteSession { id: session });
