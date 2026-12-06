@@ -39,8 +39,14 @@ listed task.
 
 ## Phase B — P1 functional gaps
 
-- [ ] **B1 (F4-3)** Idle threshold configurable: per-agent `idle_after` (default 5s),
+- [x] **B1 (F4-3)** Idle threshold configurable: per-agent `idle_after` (default 5s),
   plumbed from `AgentDefinition` through the tracker; config test.
+  Done: `idle_after = "5s"` / `"250ms"` / `"2m"` on an agent (parse_duration,
+  invalid values rejected with the agent id and key named at load - parse and
+  upsert now share one validate_entry); the tracker takes its threshold from
+  the launch; tests: parse_duration_reads_config_friendly_units,
+  the_tracker_uses_its_configured_idle_threshold,
+  idle_after_is_validated_and_named_in_the_error.
 - [ ] **B2 (F4-4)** Manual status override: a per-session override the user sets
   (session details modal), held in the live engine, winning over detection until
   cleared. Unit-tested.

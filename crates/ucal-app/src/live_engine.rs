@@ -660,7 +660,7 @@ impl LiveEngine {
     /// Starts a stored session again from its persisted metadata, reusing its
     /// store row so history and the live row stay one session.
     fn relaunch_stored(&mut self, row_id: i64, row: &StoredSession) -> Vec<EngineEvent> {
-        let waiting = self
+        let (waiting, idle_after) = self
             .agents
             .iter()
             .find(|agent| agent.command == row.metadata.command)
@@ -669,13 +669,22 @@ impl LiveEngine {
                     .agents
                     .iter()
                     .find(|(id, _)| *id == agent.id)
-                    .map(|(_, definition)| definition.waiting_for_input.clone())
+                    .map(|(_, definition)| {
+                        let idle = definition
+                            .idle_after
+                            .as_deref()
+                            .and_then(ucal_core::parse_duration)
+                            .unwrap_or(ucal_core::SESSION_IDLE_THRESHOLD);
+                        (definition.waiting_for_input.clone(), idle)
+                    })
             })
-            .unwrap_or_default();
-        let core_id = match self
-            .manager
-            .launch_with_waiting_patterns(row.metadata.clone(), waiting)
-        {
+            .unwrap_or((Vec::new(), ucal_core::SESSION_IDLE_THRESHOLD));
+        let core_id = match self.manager.launch_with_status_config(
+            row.metadata.clone(),
+            waiting,
+            HashMap::new(),
+            idle_after,
+        ) {
             Ok(id) => id,
             Err(error) => return vec![EngineEvent::Error(error.to_string())],
         };
@@ -1077,13 +1086,20 @@ impl LiveEngine {
             _ => HashMap::new(),
         };
 
-        let waiting = self
+        let (waiting, idle_after) = self
             .registry
             .agents
             .iter()
             .find(|(id, _)| id == agent)
-            .map(|(_, definition)| definition.waiting_for_input.clone())
-            .unwrap_or_default();
+            .map(|(_, definition)| {
+                let idle = definition
+                    .idle_after
+                    .as_deref()
+                    .and_then(ucal_core::parse_duration)
+                    .unwrap_or(ucal_core::SESSION_IDLE_THRESHOLD);
+                (definition.waiting_for_input.clone(), idle)
+            })
+            .unwrap_or((Vec::new(), ucal_core::SESSION_IDLE_THRESHOLD));
         // New sessions pick up the scrollback setting; running ones keep
         // the buffer they were born with.
         self.manager
@@ -1092,14 +1108,15 @@ impl LiveEngine {
             } else {
                 1_000
             });
-        let core_id =
-            match self
-                .manager
-                .launch_with_environment(metadata.clone(), waiting, environment)
-            {
-                Ok(id) => id,
-                Err(error) => return vec![EngineEvent::Error(error.to_string())],
-            };
+        let core_id = match self.manager.launch_with_status_config(
+            metadata.clone(),
+            waiting,
+            environment,
+            idle_after,
+        ) {
+            Ok(id) => id,
+            Err(error) => return vec![EngineEvent::Error(error.to_string())],
+        };
         let stored = profile_id
             .map(|profile_id| {
                 self.store.insert_session_with_profile(
@@ -1778,6 +1795,7 @@ impl Engine for LiveEngine {
                     args: Vec::new(),
                     version_check: Some(vec!["--version".into()]),
                     waiting_for_input: Vec::new(),
+                    idle_after: None,
                 };
                 match self.save_agent(&id, definition) {
                     Ok(()) => {

@@ -22,6 +22,32 @@ pub use git_worktree::{
 
 pub const SESSION_IDLE_THRESHOLD: Duration = Duration::from_secs(5);
 
+/// Parses a human duration for config keys (`idle_after = "5s"`): accepts
+/// `250ms`, `5s`, `2m`. Bare numbers are seconds. Returns None when the text
+/// is not a duration, so the registry can name the offending key.
+pub fn parse_duration(text: &str) -> Option<Duration> {
+    let text = text.trim();
+    let (number, unit) = text.split_at(
+        text.find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(text.len()),
+    );
+    let value: f64 = if number.is_empty() {
+        return None;
+    } else {
+        number.parse().ok()?
+    };
+    let multiplier = match unit.trim() {
+        "" | "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+        "ms" | "millis" => 0.001,
+        "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+        _ => return None,
+    };
+    if value < 0.0 {
+        return None;
+    }
+    Some(Duration::from_secs_f64(value * multiplier))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionMetadata {
     pub project_dir: String,
@@ -122,6 +148,10 @@ pub struct AgentDefinition {
     /// CLI understands). Agents without one keep the flag advisory.
     #[serde(default)]
     pub readonly_args: Vec<String>,
+    /// How long without output maps Running to Idle, e.g. `"5s"` (checklist
+    /// F4-3). Defaults to the global threshold when absent.
+    #[serde(default)]
+    pub idle_after: Option<String>,
 }
 
 fn enabled_by_default() -> bool {
@@ -1029,26 +1059,10 @@ impl AgentRegistry {
 
         let mut agents: Vec<_> = file.agents.into_iter().collect();
         agents.sort_by(|left, right| left.0.cmp(&right.0));
+        // One validation path for load and upsert alike (checklist F1-1: an
+        // invalid entry is refused with the agent id and key named).
         for (id, agent) in &agents {
-            if id.trim().is_empty() {
-                anyhow::bail!("agent id cannot be empty");
-            }
-            if agent.name.trim().is_empty() {
-                anyhow::bail!("agent '{id}' name cannot be empty");
-            }
-            if agent.executable.trim().is_empty() {
-                anyhow::bail!("agent '{id}' executable cannot be empty");
-            }
-            if agent.executable.trim().contains(['\n', '\r']) {
-                anyhow::bail!("agent '{id}' executable contains a line break");
-            }
-            if agent
-                .waiting_for_input
-                .iter()
-                .any(|pattern| pattern.trim().is_empty())
-            {
-                anyhow::bail!("agent '{id}' has an empty waiting_for_input pattern");
-            }
+            Self::validate_entry(id, agent)?;
         }
         Ok(Self { agents })
     }
@@ -1076,6 +1090,13 @@ impl AgentRegistry {
             .any(|pattern| pattern.trim().is_empty())
         {
             anyhow::bail!("agent '{id}' has an empty waiting_for_input pattern");
+        }
+        if let Some(text) = &agent.idle_after {
+            if parse_duration(text).is_none() {
+                anyhow::bail!(
+                    "agent '{id}' idle_after is not a duration like \"5s\" or \"250ms\": {text:?}"
+                );
+            }
         }
         Ok(())
     }
@@ -2774,15 +2795,27 @@ pub struct SessionStatusTracker {
     status: SessionStatus,
     last_output_at: Instant,
     waiting_patterns: Vec<String>,
+    /// How long without output maps Running to Idle (checklist F4-3:
+    /// configurable, default [`SESSION_IDLE_THRESHOLD`]).
+    idle_after: Duration,
     output_tail: String,
 }
 
 impl SessionStatusTracker {
     pub fn new(waiting_patterns: Vec<String>, now: Instant) -> Self {
+        Self::with_idle_after(waiting_patterns, SESSION_IDLE_THRESHOLD, now)
+    }
+
+    pub fn with_idle_after(
+        waiting_patterns: Vec<String>,
+        idle_after: Duration,
+        now: Instant,
+    ) -> Self {
         Self {
             status: SessionStatus::Running,
             last_output_at: now,
             waiting_patterns,
+            idle_after,
             output_tail: String::new(),
         }
     }
@@ -2836,7 +2869,7 @@ impl SessionStatusTracker {
 
     pub fn poll(&mut self, now: Instant) -> Option<SessionStatus> {
         if self.status == SessionStatus::Running
-            && now.saturating_duration_since(self.last_output_at) >= SESSION_IDLE_THRESHOLD
+            && now.saturating_duration_since(self.last_output_at) >= self.idle_after
         {
             self.transition(SessionStatus::Idle)
         } else {
@@ -3058,6 +3091,23 @@ impl SessionManager {
         waiting_patterns: Vec<String>,
         environment: HashMap<String, Zeroizing<String>>,
     ) -> Result<u64> {
+        self.launch_with_status_config(
+            metadata,
+            waiting_patterns,
+            environment,
+            SESSION_IDLE_THRESHOLD,
+        )
+    }
+
+    /// Launch with the full status configuration: waiting patterns and the
+    /// per-agent idle threshold.
+    pub fn launch_with_status_config(
+        &mut self,
+        metadata: SessionMetadata,
+        waiting_patterns: Vec<String>,
+        environment: HashMap<String, Zeroizing<String>>,
+        idle_after: Duration,
+    ) -> Result<u64> {
         let pty = PtySession::spawn_with_environment(&metadata, &environment)?;
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
@@ -3066,7 +3116,11 @@ impl SessionManager {
             ManagedSession {
                 metadata,
                 pty,
-                status: SessionStatusTracker::new(waiting_patterns, Instant::now()),
+                status: SessionStatusTracker::with_idle_after(
+                    waiting_patterns,
+                    idle_after,
+                    Instant::now(),
+                ),
                 terminal: vt100::Parser::new(
                     dimension(24),
                     dimension(100),
@@ -3832,6 +3886,66 @@ mod tests {
     }
 
     #[test]
+    fn parse_duration_reads_config_friendly_units() {
+        assert_eq!(parse_duration("5s"), Some(Duration::from_secs(5)));
+        assert_eq!(parse_duration("2m"), Some(Duration::from_secs(120)));
+        assert_eq!(parse_duration("250ms"), Some(Duration::from_millis(250)));
+        assert_eq!(parse_duration("3"), Some(Duration::from_secs(3)));
+        assert_eq!(parse_duration("1.5s"), Some(Duration::from_millis(1500)));
+        assert_eq!(parse_duration("abc"), None);
+        assert_eq!(parse_duration("5 parsecs"), None);
+        assert_eq!(parse_duration(""), None);
+    }
+
+    #[test]
+    fn the_tracker_uses_its_configured_idle_threshold() {
+        // Checklist F4-3: the threshold is per-agent, not the fixed 5s.
+        let start = Instant::now();
+        let mut tracker =
+            SessionStatusTracker::with_idle_after(Vec::new(), Duration::from_secs(1), start);
+        assert_eq!(tracker.poll(start + Duration::from_millis(999)), None);
+        assert_eq!(
+            tracker.poll(start + Duration::from_secs(1)),
+            Some(SessionStatus::Idle)
+        );
+        // The default threshold still holds for sessions without a setting.
+        let mut tracker = SessionStatusTracker::new(Vec::new(), start);
+        assert_eq!(
+            tracker.poll(start + SESSION_IDLE_THRESHOLD - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(
+            tracker.poll(start + SESSION_IDLE_THRESHOLD),
+            Some(SessionStatus::Idle)
+        );
+    }
+
+    #[test]
+    fn idle_after_is_validated_and_named_in_the_error() {
+        let good = "[agents.a]
+name = \"A\"
+executable = \"sh\"
+idle_after = \"2s\"
+";
+        let registry = AgentRegistry::parse(good).expect("a valid duration loads");
+        assert_eq!(
+            registry.agents[0].1.idle_after.as_deref(),
+            Some("2s"),
+            "the setting is kept verbatim on the definition"
+        );
+        let bad = "[agents.a]
+name = \"A\"
+executable = \"sh\"
+idle_after = \"five\"
+";
+        let error = AgentRegistry::parse(bad).expect_err("an invalid duration is rejected");
+        assert!(
+            error.to_string().contains("'a'") && error.to_string().contains("idle_after"),
+            "the error names the agent and the key: {error}"
+        );
+    }
+
+    #[test]
     fn dropping_the_manager_leaves_no_lingering_child() {
         // Checklist F5-6: a graceful quit stops every child. The drop path is
         // what runs when the app window closes normally.
@@ -4369,6 +4483,7 @@ version_check = ["--version"]
                     args: vec![],
                     version_check: None,
                     waiting_for_input: vec![],
+                    idle_after: None,
                 },
                 &path,
             )
@@ -4407,6 +4522,7 @@ version_check = ["--version"]
                 args: vec![],
                 version_check: None,
                 waiting_for_input: vec![],
+                idle_after: None,
             },
             AgentDefinition {
                 readonly_args: Vec::new(),
@@ -4416,6 +4532,7 @@ version_check = ["--version"]
                 args: vec![],
                 version_check: None,
                 waiting_for_input: vec![],
+                idle_after: None,
             },
         ] {
             assert!(registry.upsert_into("bad", bad, &path).is_err());
@@ -5174,6 +5291,7 @@ readonly_args = [\"--sandbox\", \"--no-write\"]
                 args: vec!["--verbose".into()],
                 version_check: None,
                 waiting_for_input: Vec::new(),
+                idle_after: None,
             },
         )];
         let profiles = vec![StoredProfile {
