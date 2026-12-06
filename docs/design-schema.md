@@ -1,5 +1,9 @@
 # UCAL Design Schema v1
 
+> Superseded as the design source of truth by **v2** (`docs/design-schema-v2.md`,
+> transcribed from `ucal-prototype.html`). This v1 document remains the accurate
+> description of what the Rust port currently ships.
+
 Source of truth: `ucal_full_interactive_prototype_v3.html` (CSS `:root` + component classes),
 transcribed into `crates/ucal-app/src/theme.rs` and the widget layer.
 Every value below is taken from the prototype's final, **cascade-resolved** CSS
