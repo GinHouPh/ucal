@@ -4274,16 +4274,14 @@ mod tests {
         }
         // Stop the second session: it is still an explicit target but cannot
         // receive anything.
-        engine.dispatch(Command::StopSession {
-            id: ids[1].clone(),
-        });
+        engine.dispatch(Command::StopSession { id: ids[1].clone() });
         assert!(
             pump_until(&mut engine, |engine| {
                 engine
                     .snapshot()
                     .sessions
                     .iter()
-                    .find(|session| &session.id == &ids[1])
+                    .find(|session| session.id == ids[1])
                     .is_some_and(|session| !session.status.is_active())
             }),
             "the stopped session never settled"
