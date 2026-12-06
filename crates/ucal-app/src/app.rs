@@ -926,6 +926,102 @@ args = []
     }
 
     #[test]
+    fn a_missing_project_folder_is_marked_and_launch_refuses() {
+        // Checklist F6-2: a moved or deleted folder is visible on the card,
+        // launch refuses with a next step, and editing relocates the project.
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-gone-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let project_dir = dir.join("vanishing");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let mut app = live_app_at(&dir);
+        app.dispatch(Command::AddProject {
+            name: "Vanishing".into(),
+            path: project_dir.to_string_lossy().to_string(),
+            branch: String::new(),
+        });
+        app.tick();
+        assert!(
+            !app
+                .snapshot
+                .projects
+                .iter()
+                .find(|project| project.name == "vanishing")
+                .unwrap()
+                .folder_missing,
+            "a present folder is not marked"
+        );
+        // The folder disappears; the engine's tick notices on its own.
+        std::fs::remove_dir_all(&project_dir).unwrap();
+        assert!(
+            pump(&mut app, |app| {
+                app.snapshot
+                    .projects
+                    .iter()
+                    .find(|project| project.name == "vanishing")
+                    .is_some_and(|project| project.folder_missing)
+            }),
+            "the gone folder is marked"
+        );
+        let project = app
+            .snapshot
+            .projects
+            .iter()
+            .find(|project| project.name == "vanishing")
+            .expect("the project row stays")
+            .clone();
+        // Launch refuses with an actionable message.
+        let events = app.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project: project.id.clone(),
+            profile: String::new(),
+            label: "gone".into(),
+        });
+        let EngineEvent::Error(message) = &events[0] else {
+            panic!("expected a refusal, got {events:?}");
+        };
+        assert!(
+            message.contains("vanishing")
+                && message.contains("Edit the project"),
+            "the refusal names the project and the fix: {message}"
+        );
+        // Editing the path relocates the project and launching works.
+        let relocated = dir.join("relocated");
+        std::fs::create_dir_all(&relocated).unwrap();
+        app.dispatch(Command::UpdateProject {
+            id: project.id.clone(),
+            name: "Vanishing".into(),
+            path: relocated.to_string_lossy().to_string(),
+            branch: String::new(),
+        });
+        app.tick();
+        let project = app
+            .snapshot
+            .projects
+            .iter()
+            .find(|project| project.id == project.id)
+            .unwrap()
+            .clone();
+        assert!(!project.folder_missing, "the relocation clears the mark");
+        let events = app.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project: project.id,
+            profile: String::new(),
+            label: "relocated".into(),
+        });
+        assert!(
+            matches!(events.as_slice(), [EngineEvent::SessionCreated(_), ..]),
+            "the relocated project launches: {events:?}"
+        );
+    }
+
+    #[test]
     fn a_palette_reload_rereads_the_registry_file() {
         // Checklist F1-5: the documented reload step re-reads agents.toml.
         let dir = std::env::temp_dir().join(format!(

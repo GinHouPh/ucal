@@ -91,9 +91,14 @@ listed task.
   tag. Finding recorded: cmd.exe refuses a Unicode cwd (lands elsewhere) - the
   test probes that case through PowerShell and the README documents the
   limitation; UCAL's metadata is correct either way.
-- [ ] **B12 (F6-2)** Moved/deleted project folder: snapshot marks the project
+- [x] **B12 (F6-2)** Moved/deleted project folder: snapshot marks the project
   "folder missing", projects page shows it, launch refuses with an actionable
   message, edit dialog relocates. Test.
+  Done: Project.folder_missing is computed at load and refreshed every tick;
+  the card shows "folder missing - edit to relocate"; launch refuses with the
+  project name and the next step; editing the path (existing ProjectEdit
+  dialog) clears the mark. Test
+  a_missing_project_folder_is_marked_and_launch_refuses.
 - [ ] **B13 (F5-2)** Stored sessions offer an explicit relaunch (sessions page /
   details modal); test that relaunching creates a new session with the same
   agent/project/profile.

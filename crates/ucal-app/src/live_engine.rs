@@ -263,6 +263,7 @@ impl LiveEngine {
                     path,
                     branch: "main".into(),
                     pinned: true,
+                    folder_missing: false,
                 });
             }
         }
@@ -310,6 +311,19 @@ impl LiveEngine {
                 "{} was left as it was: {error}",
                 self.registry_path.display()
             ))],
+        }
+    }
+
+    /// Checklist F6-2: keep the folder-missing mark current without waiting
+    /// for a project mutation - folders move or vanish on their own.
+    fn refresh_project_presence(&mut self) {
+        let gone: Vec<bool> = self
+            .projects
+            .iter()
+            .map(|project| !Path::new(&project.path).is_dir())
+            .collect();
+        for (project, missing) in self.projects.iter_mut().zip(gone) {
+            project.folder_missing = missing;
         }
     }
 
@@ -1088,6 +1102,14 @@ impl LiveEngine {
             .as_ref()
             .and_then(|(_, definition)| definition.project_path.clone())
             .unwrap_or_else(|| project_view.path.clone());
+        // Checklist F6-2: a moved or deleted folder refuses with a next step,
+        // not a bare failure.
+        if !std::path::Path::new(&project_dir).is_dir() {
+            return vec![EngineEvent::Error(format!(
+                "The folder for '{}' is gone ({}). Edit the project to point at its new location.",
+                project_view.name, project_dir
+            ))];
+        }
         if !confirmed {
             let shared: Vec<String> = self
                 .store
@@ -1378,6 +1400,7 @@ impl Engine for LiveEngine {
             return Vec::new();
         }
         self.last_tick = Instant::now();
+        self.refresh_project_presence();
         self.poll_version_checks();
         let events = self.manager.poll();
         let had_events = !events.is_empty();
@@ -2419,6 +2442,8 @@ fn project_view(stored: &StoredProject) -> Project {
         path: stored.path.clone(),
         branch: "main".into(),
         pinned: stored.pinned,
+        // Checklist F6-2: a moved or deleted folder is marked, not dropped.
+        folder_missing: !Path::new(&stored.path).is_dir(),
     }
 }
 

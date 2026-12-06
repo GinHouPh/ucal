@@ -380,6 +380,7 @@ impl Engine for MockEngine {
                         branch.trim().into()
                     },
                     pinned: true,
+                    folder_missing: false,
                 });
                 vec![
                     EngineEvent::ProjectCreated(id),
@@ -701,6 +702,7 @@ fn seed_projects() -> Vec<Project> {
             path: "~/work/opendace".into(),
             branch: "main".into(),
             pinned: true,
+                    folder_missing: false,
         },
         Project {
             id: "p2".into(),
@@ -708,6 +710,7 @@ fn seed_projects() -> Vec<Project> {
             path: "~/work/ekklesia".into(),
             branch: "develop".into(),
             pinned: true,
+                    folder_missing: false,
         },
         Project {
             id: "p3".into(),
@@ -715,6 +718,7 @@ fn seed_projects() -> Vec<Project> {
             path: "~/work/streamplify".into(),
             branch: "main".into(),
             pinned: true,
+                    folder_missing: false,
         },
     ]
 }

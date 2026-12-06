@@ -35,6 +35,9 @@ pub struct Project {
     pub path: String,
     pub branch: String,
     pub pinned: bool,
+    /// The folder on disk is gone (moved or deleted); launch refuses and the
+    /// edit dialog relocates (checklist F6-2).
+    pub folder_missing: bool,
 }
 
 #[derive(Clone, Debug)]

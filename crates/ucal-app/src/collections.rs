@@ -113,6 +113,11 @@ pub fn project_card(
         folder_chip(ui, 27.0);
         ui.add_space(12.0);
         text(ui, project.name.clone(), bold(12.0), TEXT());
+        // Checklist F6-2: a moved or deleted folder is visible, not silent.
+        if project.folder_missing {
+            ui.add_space(2.0);
+            text(ui, "folder missing - edit to relocate", mono(9.0), RED());
+        }
         ui.add_space(4.0);
         wrapped(ui, project.path.clone(), sans(10.0), MUTED());
         ui.add_space(10.0);
