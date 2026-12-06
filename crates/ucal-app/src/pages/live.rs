@@ -10,8 +10,9 @@ use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, Vec2};
 pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     let maximized = app.maximized_session.is_some();
     let fullscreen = app.live_fullscreen && maximized;
-    // Surface rects are per-frame: they are rebuilt while painting below.
-    app.tile_surfaces.clear();
+    // Surface rects are rebuilt while painting below. Last frame's entries
+    // are kept until overwritten: drag-stop handling needs the full set of
+    // tile rects while it runs, before the loop has repainted them all.
     let projects = app
         .projects()
         .iter()
@@ -180,6 +181,21 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             grid.top() + row as f32 * (tile_height + gap),
         );
         let rect = Rect::from_min_size(min, Vec2::new(tile_width, tile_height));
+        // While a tile is being carried, mark the tile under the pointer as
+        // the drop target: releasing there swaps the two panes.
+        if let (Some(source), Some(pointer)) =
+            (app.dragging_session.as_ref(), ui.ctx().pointer_latest_pos())
+        {
+            if source != &session.id && rect.contains(pointer) {
+                ui.painter().rect(
+                    rect,
+                    cr(10),
+                    egui::Color32::TRANSPARENT,
+                    Stroke::new(2.0_f32, LIVE_SELECTED()),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
         live_tile(ui, app, session, maximized, rect, actions);
     }
 }

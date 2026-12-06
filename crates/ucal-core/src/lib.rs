@@ -1353,6 +1353,8 @@ pub struct AppSettings {
     pub theme: ThemePreference,
     /// New sessions keep 5000 lines of scrollback instead of 1000.
     pub extended_scrollback: bool,
+    /// Play a short system sound when an agent needs input or exits.
+    pub sound_cues_enabled: bool,
     pub in_app_notices_enabled: bool,
     pub desktop_notifications_enabled: bool,
     pub restore_workspace_on_startup: bool,
@@ -1363,6 +1365,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             extended_scrollback: false,
+            sound_cues_enabled: false,
             theme: ThemePreference::Dark,
             in_app_notices_enabled: true,
             desktop_notifications_enabled: false,
@@ -1560,6 +1563,8 @@ impl SqliteStore {
                      CHECK (restore_workspace_on_startup IN (0, 1)),
                  extended_scrollback INTEGER NOT NULL DEFAULT 0
                      CHECK (extended_scrollback IN (0, 1)),
+                 sound_cues_enabled INTEGER NOT NULL DEFAULT 0
+                     CHECK (sound_cues_enabled IN (0, 1)),
                  git_worktrees_enabled INTEGER NOT NULL DEFAULT 0
                      CHECK (git_worktrees_enabled IN (0, 1)),
                  selected_profile_id INTEGER,
@@ -1695,6 +1700,16 @@ impl SqliteStore {
         }
         if !session_columns.iter().any(|name| name == "exit_code") {
             connection.execute_batch("ALTER TABLE sessions ADD COLUMN exit_code INTEGER;")?;
+        }
+        if !app_state_columns
+            .iter()
+            .any(|name| name == "sound_cues_enabled")
+        {
+            connection.execute_batch(
+                "ALTER TABLE app_state
+                 ADD COLUMN sound_cues_enabled INTEGER NOT NULL DEFAULT 0
+                     CHECK (sound_cues_enabled IN (0, 1));",
+            )?;
         }
         if !app_state_columns
             .iter()
@@ -2219,7 +2234,7 @@ impl SqliteStore {
             .query_row(
                 "SELECT theme, in_app_notices_enabled, desktop_notifications_enabled,
                         restore_workspace_on_startup, git_worktrees_enabled,
-                        extended_scrollback
+                        extended_scrollback, sound_cues_enabled
                  FROM app_state WHERE id = 1",
                 [],
                 |row| {
@@ -2230,6 +2245,7 @@ impl SqliteStore {
                         row.get::<_, i64>(3)?,
                         row.get::<_, i64>(4)?,
                         row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
                     ))
                 },
             )
@@ -2241,6 +2257,7 @@ impl SqliteStore {
             restore_workspace,
             git_worktrees_enabled,
             extended_scrollback,
+            sound_cues_enabled,
         )) = stored
         else {
             return Ok(AppSettings::default());
@@ -2255,6 +2272,7 @@ impl SqliteStore {
             restore_workspace_on_startup: setting_bool(restore_workspace, "startup restore")?,
             git_worktrees_enabled: setting_bool(git_worktrees_enabled, "Git worktrees")?,
             extended_scrollback: setting_bool(extended_scrollback, "extended scrollback")?,
+            sound_cues_enabled: setting_bool(sound_cues_enabled, "sound cues")?,
         })
     }
 
@@ -2262,22 +2280,25 @@ impl SqliteStore {
         self.connection.execute(
             "INSERT INTO app_state
                  (id, theme, in_app_notices_enabled, desktop_notifications_enabled,
-                  restore_workspace_on_startup, git_worktrees_enabled, extended_scrollback)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+                  restore_workspace_on_startup, git_worktrees_enabled, extended_scrollback,
+                  sound_cues_enabled)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(id) DO UPDATE SET
                  theme = excluded.theme,
                  in_app_notices_enabled = excluded.in_app_notices_enabled,
                  desktop_notifications_enabled = excluded.desktop_notifications_enabled,
                  restore_workspace_on_startup = excluded.restore_workspace_on_startup,
                  git_worktrees_enabled = excluded.git_worktrees_enabled,
-                 extended_scrollback = excluded.extended_scrollback",
+                 extended_scrollback = excluded.extended_scrollback,
+                 sound_cues_enabled = excluded.sound_cues_enabled",
             params![
                 settings.theme.as_str(),
                 settings.in_app_notices_enabled as i64,
                 settings.desktop_notifications_enabled as i64,
                 settings.restore_workspace_on_startup as i64,
                 settings.git_worktrees_enabled as i64,
-                settings.extended_scrollback as i64
+                settings.extended_scrollback as i64,
+                settings.sound_cues_enabled as i64
             ],
         )?;
         Ok(())
@@ -5246,6 +5267,7 @@ all green",
         let settings = AppSettings {
             theme: ThemePreference::Light,
             extended_scrollback: true,
+            sound_cues_enabled: true,
             in_app_notices_enabled: false,
             desktop_notifications_enabled: true,
             restore_workspace_on_startup: false,

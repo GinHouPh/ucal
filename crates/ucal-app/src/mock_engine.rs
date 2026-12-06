@@ -393,6 +393,14 @@ impl Engine for MockEngine {
                 }
                 Vec::new()
             }
+            Command::ReorderSessions { first, second } => {
+                let first_index = self.sessions.iter().position(|s| s.id == first);
+                let second_index = self.sessions.iter().position(|s| s.id == second);
+                if let (Some(a), Some(b)) = (first_index, second_index) {
+                    self.sessions.swap(a, b);
+                }
+                Vec::new()
+            }
             Command::RemoveProject { id } => {
                 // A running session keeps the workspace busy: stop it first.
                 if self

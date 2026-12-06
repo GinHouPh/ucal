@@ -14,3 +14,10 @@ keyring = { version = "4.2", default-features = false, features = ["v1"] }
 # needs libdbus headers.
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 zeroize = "1.8"
+
+# The Windows sound cue is the system beep: one call, no audio assets.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_System_Diagnostics_Debug",
+    "Win32_UI_WindowsAndMessaging",
+] }

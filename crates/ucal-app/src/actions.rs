@@ -19,6 +19,8 @@ pub enum Action {
     RestoreGrid,
     BackOverview,
     ToggleLiveFullscreen,
+    DragStart(String),
+    DragDrop(String),
     StopOrRestart(String),
     RemoveProject(String),
     SessionDetails(String),
@@ -128,6 +130,20 @@ impl AppState {
             Action::RestoreGrid => {
                 self.maximized_session = None;
                 self.live_fullscreen = false;
+                self.dragging_session = None;
+            }
+            Action::DragStart(id) => {
+                self.dragging_session = Some(id);
+            }
+            Action::DragDrop(id) => {
+                if let Some(source) = self.dragging_session.take() {
+                    if source != id {
+                        self.dispatch(Command::ReorderSessions {
+                            first: source,
+                            second: id,
+                        });
+                    }
+                }
             }
             Action::ToggleLiveFullscreen => {
                 self.live_fullscreen = !self.live_fullscreen;
@@ -599,6 +615,49 @@ mod tests {
             !app.live_fullscreen,
             "with no sessions to show, fullscreen does not engage"
         );
+    }
+
+    #[test]
+    fn dragging_a_tile_onto_another_swaps_their_panes() {
+        let mut app = app();
+        // The prototype seeds several sessions in p1.
+        let ids: Vec<String> = app
+            .snapshot
+            .sessions
+            .iter()
+            .filter(|session| session.project == "p1")
+            .take(2)
+            .map(|session| session.id.clone())
+            .collect();
+        assert!(ids.len() == 2, "two seeded sessions to swap");
+        let before: Vec<String> = app
+            .snapshot
+            .sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
+        app.apply(Action::DragStart(ids[0].clone()));
+        app.apply(Action::DragDrop(ids[1].clone()));
+        assert!(app.dragging_session.is_none(), "the drag is consumed");
+        let after: Vec<String> = app
+            .snapshot
+            .sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
+        // Swapping two elements changes the order; everything else stays.
+        assert_eq!(
+            before.iter().filter(|id| !ids.contains(*id)).count(),
+            after.iter().filter(|id| !ids.contains(*id)).count()
+        );
+        assert_eq!(
+            after.iter().position(|id| *id == ids[0]),
+            before.iter().position(|id| *id == ids[1])
+        );
+        // Dropping on the same tile is a no-op that still clears the drag.
+        app.apply(Action::DragStart(ids[0].clone()));
+        app.apply(Action::DragDrop(ids[0].clone()));
+        assert!(app.dragging_session.is_none());
     }
 
     #[test]

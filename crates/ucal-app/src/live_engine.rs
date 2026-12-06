@@ -49,6 +49,7 @@ pub struct LiveEngine {
     secret_presence: HashMap<(i64, String), bool>,
     /// Where OS-level toasts go (injectable in tests).
     toasts: std::sync::Arc<dyn crate::toasts::ToastSink>,
+    sounds: std::sync::Arc<dyn crate::sounds::SoundSink>,
     /// Keychain used for profile environment variables (injectable in tests).
     keychain: std::sync::Arc<dyn crate::profile_secrets::ProfileSecretStore>,
     manager: SessionManager,
@@ -78,12 +79,6 @@ pub struct LiveEngine {
 }
 
 impl LiveEngine {
-    /// Replaces the desktop-notification sink (tests use a recorder).
-    #[cfg(test)]
-    pub fn set_toast_sink(&mut self, sink: std::sync::Arc<dyn crate::toasts::ToastSink>) {
-        self.toasts = sink;
-    }
-
     /// Opens the real store and registry. Fails only when the store or the
     /// registry cannot be read; the caller falls back to the prototype engine.
     pub fn bootstrap() -> Result<Self, String> {
@@ -135,6 +130,7 @@ impl LiveEngine {
             scroll: HashMap::new(),
             secret_presence: HashMap::new(),
             toasts: std::sync::Arc::new(crate::toasts::SystemToasts),
+            sounds: std::sync::Arc::new(crate::sounds::SystemSounds),
             keychain: std::sync::Arc::new(crate::profile_secrets::OsKeychainProfileSecretStore),
             manager: SessionManager::default(),
             sessions: Vec::new(),
@@ -1280,6 +1276,11 @@ impl Engine for LiveEngine {
                 self.toasts.show(notice.summary, &notice.body);
             }
         }
+        if self.settings.sound_cues {
+            for _ in &pending {
+                self.sounds.play();
+            }
+        }
         if self.settings.notifications {
             pending
                 .into_iter()
@@ -1623,6 +1624,20 @@ impl Engine for LiveEngine {
                     Err(error) => vec![EngineEvent::Error(error.to_string())],
                 }
             }
+            Command::ReorderSessions { first, second } => {
+                let first_index = self
+                    .sessions
+                    .iter()
+                    .position(|session| session.view.id == first);
+                let second_index = self
+                    .sessions
+                    .iter()
+                    .position(|session| session.view.id == second);
+                if let (Some(a), Some(b)) = (first_index, second_index) {
+                    self.sessions.swap(a, b);
+                }
+                Vec::new()
+            }
             Command::RemoveProject { id } => {
                 let Some(stored) = id.trim_start_matches('p').parse::<i64>().ok() else {
                     return vec![EngineEvent::Error("Unknown project.".into())];
@@ -1663,6 +1678,7 @@ impl Engine for LiveEngine {
                     "extendedScrollback" | "extended_scrollback" => {
                         settings.extended_scrollback = value
                     }
+                    "soundCues" | "sound_cues" => settings.sound_cues_enabled = value,
                     "confirmClose" | "confirm_close" => {
                         return vec![EngineEvent::Error(
                             "Confirmations are always on for stop, remove and cleanup.".into(),
@@ -2172,6 +2188,7 @@ fn settings_from(settings: &AppSettings) -> Settings {
     Settings {
         restore: settings.restore_workspace_on_startup,
         extended_scrollback: settings.extended_scrollback,
+        sound_cues: settings.sound_cues_enabled,
         notifications: settings.in_app_notices_enabled,
         desktop_notifications: settings.desktop_notifications_enabled,
         // Confirmations are unconditional in this build, not a preference.
@@ -2292,6 +2309,16 @@ fn grid_from(snapshot: &TerminalSnapshot) -> TerminalGrid {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(test)]
+    fn set_sound_sink(engine: &mut LiveEngine, sink: std::sync::Arc<dyn crate::sounds::SoundSink>) {
+        engine.sounds = sink;
+    }
+
+    #[cfg(test)]
+    fn set_toast_sink(engine: &mut LiveEngine, sink: std::sync::Arc<dyn crate::toasts::ToastSink>) {
+        engine.toasts = sink;
+    }
+
     use super::*;
     use std::time::Duration;
 
@@ -4071,6 +4098,52 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_cue_follows_a_session_exit_only_when_asked() {
+        // Sound is its own switch, off by default, sharing the notice edges
+        // with the in-app notice and the desktop toast.
+        for enabled in [false, true] {
+            let dir = temp_dir(if enabled { "sound-on" } else { "sound-off" });
+            let store = SqliteStore::open(dir.join("test.sqlite3")).unwrap();
+            let registry =
+                AgentRegistry::parse(&shell_agent_toml("quick", "Quick", Some("echo finished")))
+                    .unwrap();
+            let mut engine =
+                LiveEngine::with_registry_path(store, registry, dir.join("agents.toml"));
+            let recorder = std::sync::Arc::new(crate::sounds::RecordingSounds::default());
+            set_sound_sink(&mut engine, recorder.clone());
+            if enabled {
+                engine.dispatch(Command::SetSetting {
+                    key: "soundCues".into(),
+                    value: true,
+                });
+            }
+            let project = engine.snapshot().projects[0].id.clone();
+            engine.dispatch(Command::Launch {
+                agent: "quick".into(),
+                project,
+                profile: String::new(),
+                label: "cue me".into(),
+            });
+            assert!(
+                pump_until(&mut engine, |engine| engine
+                    .sessions
+                    .iter()
+                    .any(|session| session.view.status == SessionStatus::Exited)),
+                "the session must finish (enabled: {enabled})"
+            );
+            for _ in 0..3 {
+                engine.last_tick = Instant::now() - std::time::Duration::from_millis(50);
+                engine.tick();
+            }
+            assert_eq!(
+                recorder.played(),
+                if enabled { 1 } else { 0 },
+                "one cue per transition, only when the setting is on"
+            );
+        }
+    }
+
+    #[test]
     fn a_desktop_toast_follows_a_session_exit_only_when_asked() {
         // The desktop switch is independent of the in-app notice, and off by
         // default: nothing reaches the OS until the user asks for it.
@@ -4083,7 +4156,7 @@ mod tests {
             let mut engine =
                 LiveEngine::with_registry_path(store, registry, dir.join("agents.toml"));
             let recorder = std::sync::Arc::new(crate::toasts::RecordingToasts::default());
-            engine.set_toast_sink(recorder.clone());
+            set_toast_sink(&mut engine, recorder.clone());
             if enabled {
                 engine.dispatch(Command::SetSetting {
                     key: "desktopNotifications".into(),

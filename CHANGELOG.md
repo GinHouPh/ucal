@@ -13,6 +13,14 @@
 - Exit code: when a session exits, its real exit code is captured from the
   PTY, shown in the session details, and filed with the stored row
   (sessions.exit_code column + migration).
+- Sound cues (F4): a "Play sound cues" toggle plays a short system sound on
+  every needs-input / exited transition - the Windows message beep, macOS
+  `afplay` with the system sound set, Linux best-effort `paplay` on the
+  freedesktop bell. Fire-and-forget like notifications: a missing sound
+  service never breaks a session.
+- Drag to split (F3): in the live canvas grid a tile can be dragged onto
+  another to swap the two panes, with the drop target highlighted while the
+  tile is carried. The order is a canvas arrangement, not persisted state.
 
 ### Changed
 

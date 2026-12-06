@@ -3583,6 +3583,7 @@ dependencies = [
  "keyring",
  "notify-rust",
  "ucal-core",
+ "windows 0.61.3",
  "zeroize",
 ]
 

@@ -252,6 +252,9 @@ pub struct AppState {
     pub live_project: String,
     pub layout_mode: LayoutMode,
     pub maximized_session: Option<String>,
+    /// The session currently being dragged across the live canvas grid, if
+    /// any. Drop it on another tile to swap the two panes.
+    pub dragging_session: Option<String>,
     /// Fullscreen view mode: the focused live session fills the whole window
     /// content (rail and top bar hidden). Ephemeral: Esc or the tile's exit
     /// button leaves it, and navigating away clears it.
@@ -302,6 +305,7 @@ impl AppState {
             modal_opened_this_frame: false,
             page: Page::Overview,
             live_fullscreen: false,
+            dragging_session: None,
             sidebar_collapsed: snapshot.sidebar_collapsed,
             status_filter: "all".into(),
             project_filter: "all".into(),

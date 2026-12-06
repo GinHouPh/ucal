@@ -668,15 +668,13 @@ against a real PTY. Tests at 0.5.1: 106 app + 53 core.
 
 ## 23. What is deliberately not done
 
-- Sound: the PRD scoped audible cues into the notification milestone, but
-  the build shipped desktop notifications and in-app notices without
-  sounds, and no sound toggle is exposed. Adding one means choosing and
-  bundling audio assets; until then the PRD's own "unimplemented and not
-  exposed" note stands.
-- Drag-to-split: the live canvas offers layout presets (split 1/2/4, focus)
-  but a session cannot be dragged between panes. The PRD's "drag a session
-  to split" sentence overstates this; the honest statement is preset grids
-  plus per-tile maximise and fullscreen.
+- Sound and drag-to-split were the last two half-scoped items and both are
+  now built: sound cues are a Settings toggle playing the platform's own
+  notification sound on needs-input/exited transitions (no bundled audio
+  assets), and the live canvas grid supports dragging a tile onto another
+  to swap the panes, with the drop target highlighted. The swap is a
+  canvas arrangement, deliberately not persisted: sessions restore in
+  store order, like every other surface.
 - Terminal tiles keep the dark palette in the light theme (the ANSI colours
   an agent emits are not restyled). Everything else on the old deferral list
   has since landed: the read-only profile flag now drives the launch (an

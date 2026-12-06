@@ -206,13 +206,49 @@ pub fn live_tile(
     let body_pad = if maximized { 12.0 } else { 10.0 };
     // The whole-tile click is registered first so the header buttons (added
     // later, and therefore topmost at equal distance) win the hit test.
+    // In the grid the tile is also draggable: drop it on another tile to
+    // swap the two panes (drag to split).
     let click = ui.interact(
         rect,
         ui.id().with(("live-tile", &session.id)),
-        Sense::click(),
+        if maximized {
+            Sense::click()
+        } else {
+            Sense::click_and_drag()
+        },
     );
     if click.clicked() {
         actions.push(Action::Maximize(session.id.clone()));
+    }
+    if click.drag_started() {
+        actions.push(Action::DragStart(session.id.clone()));
+    }
+    if click.drag_stopped() {
+        // egui delivers drag events to the widget that started the drag, so
+        // the release position decides the target: whichever other tile's
+        // surface the pointer was over when the button came up.
+        let target = click
+            .interact_pointer_pos()
+            .and_then(|pointer| {
+                app.tile_surfaces
+                    .iter()
+                    .find(|(id, (rect, _, _))| id.as_str() != session.id && rect.contains(pointer))
+                    .map(|(id, _)| id.clone())
+            })
+            .unwrap_or_else(|| session.id.clone());
+        actions.push(Action::DragDrop(target));
+    }
+    if let Some(dragging) = &app.dragging_session {
+        if *dragging == session.id && click.dragged() {
+            // A faint lift on the tile being carried.
+            ui.painter().rect(
+                rect,
+                cr(if maximized { 0 } else { 10 }),
+                egui::Color32::TRANSPARENT,
+                Stroke::new(2.0_f32, LIVE_SELECTED()),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
     let selected = app.selected_session == session.id;
     let stroke = if selected || maximized {

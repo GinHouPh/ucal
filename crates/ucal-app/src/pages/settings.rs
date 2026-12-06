@@ -87,6 +87,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     "Let profiles that ask for one start in a fresh git worktree.",
                 ),
                 Row::toggle(
+                    "soundCues",
+                    "Play sound cues",
+                    "A short system sound when an agent needs input or exits. Desktop notifications and sound are separate switches.",
+                ),
+                Row::toggle(
                     "extendedScrollback",
                     "Extended scrollback",
                     "New sessions keep 5000 lines of terminal history instead of 1000. Sessions already running keep the buffer they were born with.",

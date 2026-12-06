@@ -198,6 +198,8 @@ pub struct Settings {
     pub restore: bool,
     /// New sessions keep 5000 lines of scrollback instead of 1000.
     pub extended_scrollback: bool,
+    /// A short system sound when an agent needs input or exits.
+    pub sound_cues: bool,
     pub notifications: bool,
     /// OS-level toasts, not the in-app notice.
     pub desktop_notifications: bool,
@@ -212,6 +214,7 @@ impl Default for Settings {
         Self {
             restore: true,
             extended_scrollback: false,
+            sound_cues: false,
             notifications: true,
             desktop_notifications: false,
             confirm_close: true,
@@ -241,6 +244,7 @@ impl Settings {
         match key {
             "restore" => self.restore = value,
             "extendedScrollback" => self.extended_scrollback = value,
+            "soundCues" => self.sound_cues = value,
             "notifications" => self.notifications = value,
             "desktopNotifications" | "sounds" => self.desktop_notifications = value,
             "confirmClose" => self.confirm_close = value,
@@ -673,6 +677,12 @@ pub enum Command {
     /// their rows and history; a project can be added again at any time.
     RemoveProject {
         id: String,
+    },
+    /// Swaps two sessions' panes in the live canvas grid (drag to split).
+    /// The order is a canvas arrangement, not persisted state.
+    ReorderSessions {
+        first: String,
+        second: String,
     },
     AddAgent {
         name: String,

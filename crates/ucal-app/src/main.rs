@@ -16,6 +16,7 @@ mod modals;
 mod pages;
 mod profile_secrets;
 mod rail;
+mod sounds;
 mod terminal;
 mod terminal_input;
 mod theme;
