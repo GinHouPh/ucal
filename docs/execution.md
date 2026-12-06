@@ -53,8 +53,12 @@ listed task.
 - [ ] **B3 (F4-5)** Notification rate-limit: same session+kind suppressed within a
   window; test. (Desktop-notification click-to-focus stays deferred: notify-rust on
   Windows exposes no click action — recorded.)
-- [ ] **B4 (F9-2)** Broadcast delivery results per session (sent / not ready / failed),
+- [x] **B4 (F9-2)** Broadcast delivery results per session (sent / not ready / failed),
   surfaced after the send; test with one live + one stopped target.
+  Done: the send tracks sent and failed per session by title; an explicit
+  target that is not running is reported as "not ready" instead of silently
+  dropped; the toast and activity entry name the missed sessions. Test
+  a_broadcast_reports_its_delivery_per_session (one live, one stopped).
 - [ ] **B5 (F9-3)** Broadcasting to a session that is waiting for input asks first
   (confirm modal naming the sessions); test.
 - [ ] **B6 (F10-3)** Launching two sessions into one folder without worktrees warns

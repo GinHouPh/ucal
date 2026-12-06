@@ -1644,46 +1644,89 @@ impl Engine for LiveEngine {
                     return vec![EngineEvent::Error("Write a prompt to broadcast.".into())];
                 }
                 // An explicit target list wins; otherwise every active session.
-                let chosen: Vec<u64> = if targets.is_empty() {
-                    self.sessions
-                        .iter()
-                        .filter(|session| session.view.status.is_active())
-                        .map(|session| session.core_id)
-                        .collect()
+                // Checklist F9-2: an explicit target that is not running is
+                // reported as "not ready" instead of being silently dropped.
+                let (chosen, not_ready): (Vec<u64>, Vec<String>) = if targets.is_empty() {
+                    (
+                        self.sessions
+                            .iter()
+                            .filter(|session| session.view.status.is_active())
+                            .map(|session| session.core_id)
+                            .collect(),
+                        Vec::new(),
+                    )
                 } else {
-                    self.sessions
+                    let mut chosen = Vec::new();
+                    let mut not_ready = Vec::new();
+                    for session in self
+                        .sessions
                         .iter()
-                        .filter(|session| {
-                            targets.contains(&session.view.id) && session.view.status.is_active()
-                        })
-                        .map(|session| session.core_id)
-                        .collect()
+                        .filter(|session| targets.contains(&session.view.id))
+                    {
+                        if session.view.status.is_active() {
+                            chosen.push(session.core_id);
+                        } else {
+                            not_ready.push(session.view.title.clone());
+                        }
+                    }
+                    (chosen, not_ready)
                 };
-                if chosen.is_empty() {
+                if chosen.is_empty() && not_ready.is_empty() {
                     return vec![EngineEvent::Error("No running session is selected.".into())];
                 }
+                if chosen.is_empty() {
+                    return vec![EngineEvent::Error(format!(
+                        "No running session is selected; not ready: {}",
+                        not_ready.join(", ")
+                    ))];
+                }
                 let targets = chosen;
-                let mut failures = 0;
+                // Checklist F9-2: the send reports per session, so a partial
+                // delivery is visible instead of folded into one number.
+                let mut sent = Vec::new();
+                let mut failed = Vec::new();
                 for core_id in &targets {
                     let mut bytes = text.clone().into_bytes();
                     bytes.push(b'\r');
+                    let title = self
+                        .sessions
+                        .iter()
+                        .find(|session| &session.core_id == core_id)
+                        .map(|session| session.view.title.clone())
+                        .unwrap_or_else(|| core_id.to_string());
                     if self.manager.write(*core_id, &bytes).is_err() {
-                        failures += 1;
+                        failed.push(title);
+                    } else {
+                        sent.push(title);
                     }
                 }
-                if failures == targets.len() && !targets.is_empty() {
-                    return vec![EngineEvent::Error("Could not reach any session.".into())];
+                if sent.is_empty() {
+                    return vec![EngineEvent::Error(format!(
+                        "Could not reach any session: {}",
+                        failed.join(", ")
+                    ))];
                 }
                 self.activity(
                     ActivityKind::Launch,
                     "Broadcast",
                     "",
-                    format!("sent to {} session(s)", targets.len() - failures),
+                    format!(
+                        "sent to {} session(s){}",
+                        sent.len(),
+                        if failed.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", not reached: {}", failed.join(", "))
+                        }
+                    ),
                 );
-                vec![EngineEvent::Toast(format!(
-                    "Sent to {} running session(s).",
-                    targets.len() - failures
-                ))]
+                let mut missed = not_ready;
+                missed.extend(failed);
+                vec![EngineEvent::Toast(if missed.is_empty() {
+                    format!("Sent to {} running session(s).", sent.len())
+                } else {
+                    format!("Sent to {}. Not reached: {}", sent.len(), missed.join(", "))
+                })]
             }
             Command::AddProject { name, path, branch } => {
                 let _ = (name, branch);
@@ -4197,6 +4240,68 @@ mod tests {
             !screen(&engine, &other).contains("only-one"),
             "an untargeted session received the prompt: {}",
             screen(&engine, &other)
+        );
+    }
+
+    #[test]
+    fn a_broadcast_reports_its_delivery_per_session() {
+        // Checklist F9-2: one live target and one stopped one - the toast
+        // names the session that was not reached instead of a bare count.
+        let dir = temp_dir("broadcast-partial");
+        let mut engine = engine_at(&dir);
+        let project = engine.snapshot().projects[0].id.clone();
+        let mut ids = Vec::new();
+        for (index, label) in ["live one", "soon stopped"].into_iter().enumerate() {
+            let command = if index == 0 {
+                Command::Launch {
+                    agent: "shell".into(),
+                    project: project.clone(),
+                    profile: String::new(),
+                    label: label.into(),
+                }
+            } else {
+                Command::LaunchAnyway {
+                    agent: "shell".into(),
+                    project: project.clone(),
+                    profile: String::new(),
+                    label: label.into(),
+                }
+            };
+            let EngineEvent::SessionCreated(id) = &engine.dispatch(command)[0] else {
+                panic!("expected a created session");
+            };
+            ids.push(id.clone());
+        }
+        // Stop the second session: it is still an explicit target but cannot
+        // receive anything.
+        engine.dispatch(Command::StopSession {
+            id: ids[1].clone(),
+        });
+        assert!(
+            pump_until(&mut engine, |engine| {
+                engine
+                    .snapshot()
+                    .sessions
+                    .iter()
+                    .find(|session| &session.id == &ids[1])
+                    .is_some_and(|session| !session.status.is_active())
+            }),
+            "the stopped session never settled"
+        );
+        let events = engine.dispatch(Command::Broadcast {
+            text: "echo partial".into(),
+            targets: ids.clone(),
+        });
+        let EngineEvent::Toast(message) = &events[0] else {
+            panic!("expected a delivery toast, got {events:?}");
+        };
+        assert!(
+            message.contains("Not reached") && message.contains("soon stopped"),
+            "the toast names the missed session: {message}"
+        );
+        assert!(
+            !message.contains("live one"),
+            "the reached session is not listed as missed: {message}"
         );
     }
 
