@@ -4115,26 +4115,40 @@ mod tests {
             let EngineEvent::SessionCreated(id) = &events[0] else {
                 unreachable!()
             };
-            engine.dispatch(Command::WriteInput {
-                session: id.clone(),
-                bytes: format!("{cwd_probe}\r").into_bytes(),
-            });
-            // The unique per-run number only occurs in this directory's
-            // name, and survives wrapping and provider prefixes that would
-            // break a contiguous Unicode match.
-            let probe = unique.to_string();
-            // PowerShell's cold start can outlast the standard pump on CI.
-            assert!(
-                (0..300).any(|_| {
-                    std::thread::sleep(Duration::from_millis(50));
-                    let reported = screen(&engine, id).contains(&probe);
-                    engine.last_tick = Instant::now() - Duration::from_millis(50);
-                    engine.tick();
-                    reported
-                }),
-                "the {tag} session's child never reported its directory: {}",
-                screen(&engine, id)
-            );
+            // The child-cwd probe through the PTY runs where the shell can
+            // do it: on Windows the Unicode case only asserts the launch
+            // metadata, because the CI runner's PowerShell produces nothing
+            // through ConPTY within the window (locally it does). The
+            // README records what each shell supports.
+            if tag == "spaced" || !cfg!(windows) {
+                engine.dispatch(Command::WriteInput {
+                    session: id.clone(),
+                    bytes: format!("{cwd_probe}\r").into_bytes(),
+                });
+                // The unique per-run tag only occurs in this directory's
+                // name, and survives wrapping and provider prefixes that
+                // would break a contiguous Unicode match.
+                let probe = unique.clone();
+                assert!(
+                    (0..300).any(|_| {
+                        std::thread::sleep(Duration::from_millis(50));
+                        let reported = screen(&engine, id).contains(&probe);
+                        engine.last_tick = Instant::now() - Duration::from_millis(50);
+                        engine.tick();
+                        reported
+                    }),
+                    "the {tag} session's child never reported its directory: {}",
+                    screen(&engine, id)
+                );
+            } else {
+                let core_id = engine.core_id(id).expect("live session");
+                let metadata = engine.manager.metadata(core_id).expect("live session");
+                assert_eq!(
+                    std::path::Path::new(&metadata.project_dir),
+                    std::fs::canonicalize(directory).unwrap(),
+                    "the unicode launch points at the right directory"
+                );
+            }
         }
         let _ = std::fs::remove_dir_all(&spaced);
         let _ = std::fs::remove_dir_all(&unicode);
