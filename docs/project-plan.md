@@ -681,6 +681,12 @@ touched" section says why the rest cannot be shown. The theme tokens carry
 test floors (4.5:1 small copy, 3:1 controls) which lifted two of the schema's
 light-theme values; the deviation is documented in `theme.rs`.
 
+### License (DEC-1)
+
+MIT, chosen 2026-12-06: the project is local-first tooling with no service
+component, and every dependency is MIT/Apache-compatible (enforced by
+`cargo deny` in CI). Recorded in `LICENSE` and the README.
+
 ## 23. What is deliberately not done
 
 - Sound and drag-to-split were the last two half-scoped items and both are

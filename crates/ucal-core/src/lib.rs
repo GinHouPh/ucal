@@ -3117,6 +3117,11 @@ impl SessionManager {
         Ok(())
     }
 
+    /// The OS process id of a session's child, while it runs.
+    pub fn child_pid(&self, session_id: u64) -> Option<u32> {
+        self.sessions.get(&session_id)?.pty.child_pid()
+    }
+
     pub fn stop(&mut self, session_id: u64) -> Result<()> {
         let session = self
             .sessions
@@ -3422,6 +3427,13 @@ impl PtySession {
             child.kill()?;
         }
         Ok(())
+    }
+
+    /// The OS process id of the child, while it runs. Powers the "is it gone"
+    /// cleanup check and any future UI pid display.
+    pub fn child_pid(&self) -> Option<u32> {
+        let slot = self.child.lock().unwrap();
+        slot.as_ref().and_then(|child| child.process_id())
     }
 }
 
@@ -3808,6 +3820,65 @@ mod tests {
     }
 
     #[test]
+    fn dropping_the_manager_leaves_no_lingering_child() {
+        // Checklist F5-6: a graceful quit stops every child. The drop path is
+        // what runs when the app window closes normally.
+        let metadata = SessionMetadata {
+            project_dir: std::env::temp_dir().display().to_string(),
+            command: if cfg!(windows) {
+                "ping.exe".into()
+            } else {
+                "sh".into()
+            },
+            args: if cfg!(windows) {
+                vec!["-n".into(), "60".into(), "127.0.0.1".into()]
+            } else {
+                vec!["-c".into(), "sleep 60".into()]
+            },
+            worktree: None,
+        };
+        let mut manager = SessionManager::default();
+        let id = manager.launch(metadata).unwrap();
+        pump_alive(&manager, id);
+        let pid = manager.child_pid(id).expect("the child exposes a pid");
+        drop(manager);
+        assert!(
+            !process_alive(pid),
+            "the child survived the manager being dropped"
+        );
+    }
+
+    /// Waits until the child has reported a pid (spawn is asynchronous).
+    fn pump_alive(manager: &SessionManager, id: u64) {
+        for _ in 0..100 {
+            if manager.child_pid(id).is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("the child never reported a pid");
+    }
+
+    /// True when `pid` is a live process on this machine.
+    fn process_alive(pid: u32) -> bool {
+        if cfg!(windows) {
+            let output = std::process::Command::new("tasklist")
+                .arg("/FI")
+                .arg(format!("PID eq {pid}"))
+                .arg("/NH")
+                .output()
+                .expect("tasklist runs");
+            let text = String::from_utf8_lossy(&output.stdout);
+            text.contains(&pid.to_string())
+        } else {
+            std::process::Command::new("kill")
+                .arg("-0")
+                .arg(pid.to_string())
+                .output()
+                .is_ok_and(|output| output.status.success())
+        }
+    }
+
     fn stopping_one_session_does_not_change_another() {
         let metadata = SessionMetadata {
             project_dir: std::env::temp_dir().display().to_string(),

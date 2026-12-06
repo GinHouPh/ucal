@@ -1,0 +1,162 @@
+# UCAL — Execution plan from the implementation review checklist
+
+Source: `UCAL implementation review checklist.md` (~165 checks). This file lists every
+**pending or partial** item as a task, ordered so Blockers go first. Statuses update as
+work lands: `[ ]` todo, `[~]` in progress, `[x]` done, `[D]` deferred with a recorded
+reason (the checklist allows documented deferrals for P2+ items).
+
+Rules carried from the checklist: evidence per task (test name, command output, file
+and line, or a measured number); no silent scope cuts — anything not done stays a
+listed task.
+
+---
+
+## Phase A — Blocker-class (do first)
+
+- [x] **A1 (F4-2)** Non-zero exit maps to `Exited`, never `Errored`
+  (`live_engine.rs:2258`). Fix the mapping, add a unit test for exit 0 / exit 3.
+  Done: `map_status` maps `Exited(code) if code != 0` to Error; unit test
+  `a_nonzero_exit_errores_while_zero_exits_cleanly`; the e2e `exit 3` test now
+  expects Error and still asserts the stored code. E1's no-network note landed
+  in the README with A3/A4.
+- [x] **A2 (SEC-1)** Canary-secret test: save a unique fake key through the profile
+  flow, then assert it appears in **no** file UCAL writes (store, agents.toml, logs,
+  exports). Automated test in `ucal-core` + a live check.
+  Done: `the_canary_secret_never_reaches_a_file_ucal_writes` - a unique canary
+  saved through the profile flow, a session launched, a transcript exported,
+  then every file under the state dir scanned byte-wise; the canary appears
+  only in the (in-memory) keychain.
+- [x] **A3 (F5-6)** Child-process cleanup: graceful quit already stops children
+  (`LiveEngine::drop`); verify with a test, and document the force-kill caveat
+  (`taskkill /F` bypasses Drop) in the README troubleshooting section.
+  Done: core test `dropping_the_manager_leaves_no_lingering_child` (child pid
+  gone after drop; new `SessionManager::child_pid` accessor) + the README
+  "Processes" paragraph.
+- [x] **A4 (DEC-1/ARC-11)** Add a `LICENSE` file, state the license in the README,
+  confirm `cargo deny` licenses stay compatible.
+  Done: MIT `LICENSE` added, README "License" paragraph, `cargo deny check
+  licenses` green. Decision recorded here and in the plan.
+
+## Phase B — P1 functional gaps
+
+- [ ] **B1 (F4-3)** Idle threshold configurable: per-agent `idle_after` (default 5s),
+  plumbed from `AgentDefinition` through the tracker; config test.
+- [ ] **B2 (F4-4)** Manual status override: a per-session override the user sets
+  (session details modal), held in the live engine, winning over detection until
+  cleared. Unit-tested.
+- [ ] **B3 (F4-5)** Notification rate-limit: same session+kind suppressed within a
+  window; test. (Desktop-notification click-to-focus stays deferred: notify-rust on
+  Windows exposes no click action — recorded.)
+- [ ] **B4 (F9-2)** Broadcast delivery results per session (sent / not ready / failed),
+  surfaced after the send; test with one live + one stopped target.
+- [ ] **B5 (F9-3)** Broadcasting to a session that is waiting for input asks first
+  (confirm modal naming the sessions); test.
+- [ ] **B6 (F10-3)** Launching two sessions into one folder without worktrees warns
+  (confirm dialog); test.
+- [ ] **B7 (F11-2)** Keyboard reachability: layout presets, restart, close and export
+  become palette entries; document the shortcut list. Check Ctrl+C/D/Z/R and arrows
+  are never consumed globally (ties to B8).
+- [ ] **B8 (F11-3)** Global keys must not fire while a terminal is focused (Esc and
+  the g-chords already guard; audit every global consume) — test the guard.
+- [ ] **B9 (F1-2)** Per-agent `env` and `working_directory` in `AgentDefinition`,
+  applied at spawn; config test.
+- [ ] **B10 (F1-5)** Documented reload step: a `Reload registry` palette action that
+  re-reads `agents.toml` (+ README wording). Hot reload not planned.
+- [ ] **B11 (F2-6)** Launch tests for paths with spaces and Unicode (project dir with
+  `"test dir"`/Unicode through the real PTY; assert the child's cwd).
+- [ ] **B12 (F6-2)** Moved/deleted project folder: snapshot marks the project
+  "folder missing", projects page shows it, launch refuses with an actionable
+  message, edit dialog relocates. Test.
+- [ ] **B13 (F5-2)** Stored sessions offer an explicit relaunch (sessions page /
+  details modal); test that relaunching creates a new session with the same
+  agent/project/profile.
+- [ ] **B14 (UX-5/F10-6)** Status bar gains the focused session's agent name, branch
+  and worktree indicator.
+- [ ] **B15 (F9-2 data)** Session records its profile (column exists: `profile_id`);
+  show it in the session details modal.
+
+## Phase C — Security
+
+- [ ] **C1 (SEC-6)** Imported/shared config needs explicit trust: the import dialog
+  lists the agents and commands it will add and requires a confirm click; test that
+  a hostile command string survives verbatim into config (no shell interpolation,
+  see SEC-5 test) and never runs without the confirm.
+- [ ] **C2 (SEC-7)** OSC 52 / title / hyperlink escapes: verify the terminal never
+  writes the clipboard from output (the app renders only; clipboard writes happen
+  solely through the user's copy action) — test with an OSC 52 fixture.
+- [ ] **C3 (SEC-9)** State/export files readable only by the current user: on Unix,
+  create the store and export files with 0600; on Windows rely on the profile-dir
+  ACL and document it; test the Unix mode.
+- [ ] **C4 (SEC-11)** Worktree/export path confinement tests: reject `..`, absolute
+  and symlink escapes in worktree naming; test.
+
+## Phase D — Measurements and terminal fidelity
+
+- [ ] **D1 (NFR-1..5, F2-3, F3-1, F3-4, F5-3)** Measurement pass producing
+  `docs/measurements.md`: cold start, launch overhead, memory with 10 sessions,
+  keystroke-to-echo with 10 sessions, layout-save-on-change. Machine and OS recorded.
+- [ ] **D2 (NFR-6/7)** Rendering tests: ANSI 256-color and truecolor through the grid,
+  wide characters and box drawing — asserted against expected cells.
+- [ ] **D3 (NFR-8/9)** Mouse reporting, bracketed paste, alternate screen: unit tests
+  on the input translator and grid modes; Ctrl+C reaches the PTY as a byte, not the
+  app clipboard.
+- [ ] **D4 (NFR-11/12)** Flood test (`yes | head -c 50000000` style) keeps the UI
+  loop alive and other sessions responsive; long lines and rapid resizes do not
+  panic. Automated where possible, manual remainder recorded.
+- [ ] **D5 (F3-1/NFR-4)** 10 concurrent sessions e2e: launch 10, assert all render
+  and echo.
+
+## Phase E — Docs, decisions, recorded gaps
+
+- [ ] **E1 (ARC-10)** README security note: UCAL makes no network calls; list the
+  only outbound surface (none; notifications are local OS calls).
+- [ ] **E2 (F12-3)** Storage location + retention documented (store path, transcript
+  export path, delete controls).
+- [ ] **E3 (F14-2)** Team config gains `schema_version = 1` on export; import
+  validates it and rejects unknown versions.
+- [ ] **E4 (F7-2/UX-9)** Missing agents show install guidance (registry copy points
+  at the vendor's install command); empty-workspace copy points to the registry.
+- [ ] **E5 (DEC-2/4/5/7, MET-3/4/5)** Decisions recorded: egui/eframe choice and
+  footprint; remote/SSH out of scope; platform order; PRD assumptions; the metrics
+  that need opt-in telemetry (telemetry is ALWAYS OFF — the gap is stated).
+- [ ] **E6 (MET-6)** Document the config-only agent count evidence (defaults ship +
+  a dummy agent added by config only).
+- [ ] **E7 (TST-11)** Config reference and adapter guide pages (docs/config.md,
+  docs/adapters.md).
+
+## Phase F — Test infrastructure
+
+- [ ] **F1t (TST-4)** Status-detection fixtures from recorded real output (codex
+  transcripts on this machine; waiting-pattern fixtures per agent, false positives
+  included).
+- [ ] **F2t (TST-5)** Hostile-input tests: escape-sequence bombs through the grid
+  parser, hostile `agents.toml` entries (bad keys, wrong types) failing with named
+  file/key while others load (also covers F1-1).
+- [ ] **F3t (TST-9)** `unwrap`/panic audit on user-input paths in the core (clippy
+  already denies warnings; add `unwrap_used` where practical or an audit note).
+
+## Phase G — Deferred with recorded reason (update plan §23 as they land)
+
+- [ ] **G1 [D]** (F4-5 part) Desktop-notification click-to-focus — notify-rust
+  exposes no click action on Windows; the in-app toast does focus.
+- [ ] **G2 [D]** (UX-13) Screen-reader labels: egui's accesskit wiring for
+  custom-painted controls is a project of its own; recorded as a gap.
+- [ ] **G3 [D]** (NFR-10) IME / non-US layouts — needs real keyboard testing.
+- [ ] **G4 [D]** (SEC-13) Signed installers — no signing certificate; artifacts are
+  unsigned zips, stated in the release notes.
+- [ ] **G5 [D]** (RSK-3 full) CI cannot install the real vendor CLIs; the Windows job
+  runs the scripted-fake e2e suite instead (documented).
+- [ ] **G6 [D]** (TST-8) Coverage tooling not added yet (tarpaulin/llvm-cov in CI is
+  a follow-up).
+- [ ] **G7 [D]** (TST-12) Real installers/uninstallers — zips ship today; an MSI/.deb
+  packaging pass is a follow-up.
+- [ ] **G8 [D]** (MET-1/UX-16) Timed new-user usability run — requires a human.
+- [ ] **G9 [D]** (UX-12) Dark-theme `dim` at 3.3:1 is a documented schema compromise
+  (11px meta text only); revisit if the schema updates.
+
+## Execution order
+
+A1 → A2 → A3 → A4 → B1 → B3 → B7 → B8 → B5 → B6 → B4 → B9 → B10 → B11 → B12 →
+B13 → B14 → B15 → B2 → C1 → C2 → C3 → C4 → E3 → E1 → E2 → E4 → E5 → E6 → E7 →
+D1 → D2 → D3 → D5 → D4 → F1t → F2t → F3t. (G items are documentation-only and land
+with the nearest related task.)

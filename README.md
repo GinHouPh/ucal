@@ -134,5 +134,18 @@ what the live engine does, what stays prototype-only, and what is deliberately
 not built. The short version: everything above is wired to real sessions;
 terminal tiles keep the dark palette in the light theme.
 
+**License:** MIT (see [`LICENSE`](LICENSE)). Every dependency's license is
+checked in CI (`cargo deny`); compatible with MIT.
+
+**Processes:** quitting UCAL normally stops every agent child it started. If
+UCAL itself is force-killed (for example `taskkill /F`), the OS orphaned the
+children by bypassing the shutdown path - stop sessions in the app first, or
+close them from your terminal.
+
+**Network:** UCAL makes no network calls of its own. Agents need the network;
+UCAL does not. There is no telemetry, no update check, no crash reporting, and
+terminal content is never read, stored anywhere but the local store, or sent
+anywhere.
+
 Secrets never touch SQLite, `agents.toml`, logs or notifications. Agents run
 with your own permissions; UCAL never escalates them.

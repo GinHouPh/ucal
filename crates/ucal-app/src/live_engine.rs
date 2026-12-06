@@ -915,9 +915,10 @@ impl LiveEngine {
                     _ => {}
                 }
             }
-            if mapped == SessionStatus::Exited && session.view.status != SessionStatus::Exited {
-                // The core reports the real exit code; keep it on the view and
-                // file it with the stored row.
+            // Capture the exit code on the transition out of an active
+            // state, whatever the mapped status: a non-zero code maps to
+            // Error (checklist F4-2) while the code itself is still recorded.
+            if matches!(status, CoreStatus::Exited(_)) && session.view.status.is_active() {
                 let code = match status {
                     CoreStatus::Exited(code) => Some(code),
                     _ => None,
@@ -2255,6 +2256,9 @@ fn map_status(status: CoreStatus) -> SessionStatus {
         CoreStatus::Running => SessionStatus::Running,
         CoreStatus::Idle => SessionStatus::Idle,
         CoreStatus::WaitingForInput => SessionStatus::Waiting,
+        // A clean exit (code 0) is Exited; any other code errored. The code
+        // itself is still recorded on the session either way.
+        CoreStatus::Exited(code) if code != 0 => SessionStatus::Error,
         CoreStatus::Exited(_) => SessionStatus::Exited,
         CoreStatus::Error => SessionStatus::Error,
     }
@@ -2571,6 +2575,16 @@ mod tests {
                 .unwrap()
                 .remove(&(profile_id, secret_id.to_string()));
             Ok(())
+        }
+    }
+
+    impl MemoryKeychain {
+        fn contains(&self, value: &str) -> bool {
+            self.values
+                .lock()
+                .unwrap()
+                .values()
+                .any(|stored| stored == value)
         }
     }
 
@@ -3193,9 +3207,11 @@ mod tests {
                     .snapshot()
                     .sessions
                     .iter()
-                    .any(|session| session.id == id && session.status == SessionStatus::Exited)
+                    // `exit 3` is a non-zero code: the checklist F4-2 mapping
+                    // shows it as Error while still recording the code.
+                    .any(|session| session.id == id && session.status == SessionStatus::Error)
             }),
-            "the session never exited"
+            "the session never errored"
         );
         let exit_code = engine
             .snapshot()
@@ -3213,6 +3229,118 @@ mod tests {
                 .iter()
                 .map(|row| (row.id, row.exit_code))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn the_canary_secret_never_reaches_a_file_ucal_writes() {
+        // Checklist SEC-1: a unique fake key saved through the profile flow
+        // must appear in no file UCAL writes - not the store, not
+        // agents.toml, not an export.
+        let canary = format!("ucal-canary-{}-sk-live", std::process::id());
+        let dir = temp_dir("canary");
+        let keychain = std::sync::Arc::new(MemoryKeychain::default());
+        let mut engine = engine_at(&dir).with_keychain(keychain.clone());
+        engine.dispatch(Command::AddProfile {
+            project: None,
+            name: "Canary".into(),
+            description: String::new(),
+            agent: "shell".into(),
+            worktree: false,
+            readonly: false,
+        });
+        let profile_id = engine.snapshot().profiles[0].id.clone();
+        engine.dispatch(Command::AddProfileVariable {
+            profile: profile_id.clone(),
+            name: "ucal_canary_token".into(),
+        });
+        let secret = engine.snapshot().profiles[0].variables[0].secret.clone();
+        let saved = engine.dispatch(Command::SetProfileSecret {
+            profile: profile_id.clone(),
+            secret,
+            value: canary.clone(),
+        });
+        assert!(
+            !saved
+                .iter()
+                .any(|event| matches!(event, EngineEvent::Error(_))),
+            "the canary save failed: {saved:?}"
+        );
+        // The keychain holds it (that is the one allowed place).
+        assert!(
+            keychain.contains(&canary),
+            "the canary never reached the keychain"
+        );
+
+        // Launch a session so the app writes everything a normal run writes,
+        // then export its transcript too.
+        let project = engine.snapshot().projects[0].id.clone();
+        engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: profile_id,
+            label: String::new(),
+        });
+        pump_until(&mut engine, |engine| {
+            engine
+                .snapshot()
+                .sessions
+                .first()
+                .is_some_and(|session| !session.status.is_active())
+        });
+        let events = engine.dispatch(Command::ExportTranscript {
+            id: engine.snapshot().sessions[0].id.clone(),
+        });
+        let saved_path = events.iter().find_map(|event| match event {
+            EngineEvent::TranscriptSaved(path) => Some(path.clone()),
+            _ => None,
+        });
+
+        // Scan every file UCAL wrote: the whole state dir plus any export.
+        let mut scanned = 0;
+        let mut stack = vec![dir.clone()];
+        while let Some(current) = stack.pop() {
+            let entries = std::fs::read_dir(&current).unwrap();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let bytes = std::fs::read(&path).unwrap_or_default();
+                assert!(
+                    !bytes
+                        .windows(canary.len())
+                        .any(|window| window == canary.as_bytes()),
+                    "the canary leaked into {}",
+                    path.display()
+                );
+                scanned += 1;
+            }
+        }
+        if let Some(path) = saved_path {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            assert!(
+                !bytes
+                    .windows(canary.len())
+                    .any(|window| window == canary.as_bytes()),
+                "the canary leaked into the transcript export {path}"
+            );
+        }
+        assert!(scanned > 0, "the scan looked at no files at all");
+    }
+
+    #[test]
+    fn a_nonzero_exit_errores_while_zero_exits_cleanly() {
+        // Checklist F4-2: exit code 0 maps to Exited; any other code maps to
+        // Errored. The exit code itself is still recorded on the session.
+        assert_eq!(
+            map_status(ucal_core::SessionStatus::Exited(0)),
+            SessionStatus::Exited
+        );
+        assert_eq!(
+            map_status(ucal_core::SessionStatus::Exited(3)),
+            SessionStatus::Error
         );
     }
 
