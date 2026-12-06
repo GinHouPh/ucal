@@ -84,6 +84,38 @@ pub fn palette_entries(app: &AppState) -> Vec<PaletteEntry> {
             }),
         });
     }
+    // Checklist F11-2: every core action is reachable without the mouse.
+    // Layout presets, the focused session's stop/restart, its transcript
+    // export, and broadcast.
+    for mode in crate::app::LayoutMode::ALL {
+        entries.push(PaletteEntry {
+            label: format!("Layout: {}", mode.label()),
+            hint: "Layout",
+            action: crate::actions::Action::SetLayout(mode),
+        });
+    }
+    if let Some(session) = app
+        .session(&app.selected_session)
+        .cloned()
+        .or_else(|| app.focused_session().cloned())
+    {
+        let title = session.title.clone();
+        entries.push(PaletteEntry {
+            label: format!("Stop or restart {}", title),
+            hint: "Session",
+            action: crate::actions::Action::StopOrRestart(session.id.clone()),
+        });
+        entries.push(PaletteEntry {
+            label: format!("Export transcript of {}", title),
+            hint: "Export",
+            action: crate::actions::Action::ExportTranscript(session.id.clone()),
+        });
+    }
+    entries.push(PaletteEntry {
+        label: "Broadcast a prompt to several sessions".to_string(),
+        hint: "Broadcast",
+        action: crate::actions::Action::Go(Page::Live),
+    });
     entries.push(PaletteEntry {
         label: "New project workspace".to_string(),
         hint: "Create",
@@ -794,6 +826,42 @@ mod palette_tests {
         assert!(entries
             .iter()
             .any(|entry| entry.label.contains("Export activity") && entry.hint == "Activity"));
+    }
+
+    #[test]
+    fn every_core_action_is_in_the_palette() {
+        // Checklist F11-2: launch, layout, switch, stop/restart, export and
+        // broadcast are reachable without the mouse.
+        let app = AppState::default();
+        let entries = palette_entries(&app);
+        let hints: Vec<&str> = entries.iter().map(|entry| entry.hint).collect();
+        assert!(hints.contains(&"Layout"), "layout presets are listed");
+        assert!(hints.contains(&"Broadcast"), "broadcast is listed");
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.label.starts_with("Launch ")),
+            "launch entries are listed"
+        );
+        // One layout entry per preset.
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.hint == "Layout")
+                .count(),
+            crate::app::LayoutMode::ALL.len()
+        );
+        // The focused-session entries appear once a session is selected.
+        let mut app = AppState::default();
+        let id = app.sessions()[0].id.clone();
+        app.apply(crate::actions::Action::FocusSession(id));
+        let entries = palette_entries(&app);
+        assert!(entries
+            .iter()
+            .any(|entry| entry.hint == "Session" && entry.label.starts_with("Stop or restart ")));
+        assert!(entries.iter().any(
+            |entry| entry.hint == "Export" && entry.label.starts_with("Export transcript of ")
+        ));
     }
 
     #[test]

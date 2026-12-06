@@ -78,6 +78,19 @@ impl LayoutMode {
         }
     }
 
+    /// Human label, used by the palette's layout entries.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wide => "One large, two small",
+            Self::SplitV => "Split 2 · side by side",
+            Self::SplitH => "Split · stacked",
+            Self::Grid2 => "2-up",
+            Self::Grid4 => "2 × 2",
+            Self::Grid6 => "3 × 2",
+            Self::Focus => "Focus",
+        }
+    }
+
     pub fn columns(self) -> usize {
         match self {
             Self::Wide => 0, // special-cased in the grid (1.35fr / 1fr)
