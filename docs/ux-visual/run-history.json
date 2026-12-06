@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-06",
+  "scope": "whole app (8 pages, shared chrome)",
+  "clusters_fixed": ["C1-sidebar-geometry", "C2-compare-cards", "C3-type-scale",
+                     "C4-toasts", "C5-live-page", "C6-inspector-sbar"],
+  "clusters_deferred": ["always-off-badge", "dark-dim-contrast", "v1-page-internals",
+                         "narrow-window-reflow", "modal-states"],
+  "verification": "verification/all-clusters.md"
+}

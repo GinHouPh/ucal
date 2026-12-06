@@ -6,7 +6,7 @@ use crate::app::AppState;
 use crate::cards::{status_badge, status_color};
 use crate::theme::*;
 use crate::widgets::{button, status_dot, text, BtnKind};
-use eframe::egui::{self, Align, Layout, Sense, Ui, Vec2};
+use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, Vec2};
 
 /// The inspector shows the focused session; the focused tile when one is set,
 /// the selected session otherwise.
@@ -24,6 +24,7 @@ pub fn inspector(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(12.0);
             let Some(session) = inspector_session(app) else {
                 text(
                     ui,
@@ -99,22 +100,36 @@ pub fn inspector(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 .cloned()
                 .collect::<Vec<_>>();
             if events.is_empty() {
-                text(ui, "Nothing recorded yet.", sans(10.5), MUTED());
+                text(ui, "Nothing recorded yet.", sans(11.5), MUTED());
             }
             for activity in events {
-                ui.horizontal(|ui| {
-                    ui.add_space(17.0);
-                    ui.painter().circle_filled(
-                        egui::pos2(ui.cursor().left() - 6.0, ui.cursor().top() + 7.0),
-                        2.0,
-                        LINE(),
-                    );
-                    ui.vertical(|ui| {
-                        text(ui, activity.text.clone(), sans(10.5), MUTED());
-                        text(ui, activity.time.clone(), mono(9.0), DIM());
-                    });
-                });
-                ui.add_space(4.0);
+                // Timeline row: the 1px rail with 5px dots (schema `.tl`),
+                // drawn at a stable x, then the entry's two lines.
+                let (row, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                ui.painter().vline(
+                    row.left() + 16.5,
+                    row.y_range(),
+                    Stroke::new(1.0_f32, LINE()),
+                );
+                ui.painter().circle_filled(
+                    egui::pos2(row.left() + 17.0, row.center().y),
+                    2.5,
+                    LINE2(),
+                );
+                let title = ui
+                    .painter()
+                    .layout_no_wrap(activity.text.clone(), sans(11.0), MUTED());
+                ui.painter().galley(
+                    egui::pos2(row.left() + 30.0, row.top() + 3.0),
+                    title,
+                    MUTED(),
+                );
+                let time = ui
+                    .painter()
+                    .layout_no_wrap(activity.time.clone(), mono(10.0), DIM());
+                ui.painter()
+                    .galley(egui::pos2(row.left() + 30.0, row.top() + 16.0), time, DIM());
             }
 
             ui.add_space(16.0);
@@ -132,7 +147,8 @@ pub fn inspector(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 fn section(ui: &mut Ui, label: &str) {
-    ui.add_space(10.0);
+    // Schema `.ins .h3`: 18px above the section label.
+    ui.add_space(18.0);
     text(ui, label.to_owned(), sans(11.0), MUTED());
     ui.add_space(6.0);
 }
@@ -205,7 +221,7 @@ pub fn status_bar(app: &mut AppState, ui: &mut Ui) {
             text(
                 ui,
                 format!("{count} {}", status.label()),
-                mono(9.5),
+                mono(11.0),
                 status_color(status),
             );
         });
@@ -219,7 +235,7 @@ pub fn status_bar(app: &mut AppState, ui: &mut Ui) {
                 app.sessions().len(),
                 if app.is_live() { "LIVE" } else { "PREVIEW" }
             ),
-            mono(9.5),
+            mono(11.0),
             DIM(),
         );
     });

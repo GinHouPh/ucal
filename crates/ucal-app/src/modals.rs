@@ -312,7 +312,7 @@ pub fn toast(app: &AppState, ctx: &egui::Context) {
     let mut toast_text = toast.message.clone();
     egui::Area::new(egui::Id::new("ucal-toast"))
         .order(Order::Foreground)
-        .fixed_pos(egui::pos2(screen.right() - 22.0, screen.bottom() - 20.0))
+        .fixed_pos(egui::pos2(screen.right() - 14.0, screen.bottom() - 40.0))
         .pivot(egui::Align2::RIGHT_BOTTOM)
         .show(ctx, |ui| {
             let alpha = |color: egui::Color32| {
@@ -323,18 +323,39 @@ pub fn toast(app: &AppState, ctx: &egui::Context) {
                     (f32::from(color.a()) * opacity) as u8,
                 )
             };
+            // Schema v2 `.toast`: panel fill, 1px line2 border, a 3px left
+            // edge in the notice's status colour, radius 3.
+            let edge = if toast.message.contains("needs you") || toast.message.contains("approval")
+            {
+                ACCENT()
+            } else if toast.message.contains("not available")
+                || toast.message.contains("failed")
+                || toast.message.contains("Error")
+            {
+                RED()
+            } else {
+                GREEN()
+            };
             Frame::new()
-                .fill(alpha(TOAST_BG()))
-                .stroke(Stroke::new(1.0_f32, alpha(TOAST_LINE())))
-                .corner_radius(cr(9))
-                .inner_margin(Margin::symmetric(14, 11))
+                .fill(alpha(PANEL()))
+                .stroke(Stroke::new(1.0_f32, alpha(LINE2())))
+                .corner_radius(cr(3))
+                .inner_margin(Margin::symmetric(12, 9))
                 .show(ui, |ui| {
-                    text(
-                        ui,
-                        std::mem::take(&mut toast_text),
-                        sans(10.0),
-                        alpha(TOAST_TEXT()),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        // The 3px status edge, drawn as a filled strip.
+                        let (rect, _) = ui
+                            .allocate_exact_size(egui::Vec2::new(3.0, 26.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 0, alpha(edge));
+                        ui.add_space(9.0);
+                        text(
+                            ui,
+                            std::mem::take(&mut toast_text),
+                            sans(11.5),
+                            alpha(TEXT()),
+                        );
+                    });
                 });
         });
     ctx.request_repaint_after(std::time::Duration::from_millis(50));

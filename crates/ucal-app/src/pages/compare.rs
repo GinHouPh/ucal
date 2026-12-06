@@ -136,6 +136,13 @@ fn card(app: &mut AppState, ui: &mut Ui, session: &Session, rect: Rect, actions:
             .layout(Layout::top_down(Align::Min)),
         |ui| {
             ui.set_clip_rect(rect);
+            // Schema `.card`: 1px border, 2px top border in the agent colour,
+            // and the card fills its grid cell with the action row pinned to
+            // the bottom (`margin-top: auto`).
+            let top_color = agent
+                .as_ref()
+                .map(|agent| agent.style.chip().0)
+                .unwrap_or_else(ACCENT);
             Frame::new()
                 .fill(PANEL())
                 .stroke(Stroke::new(1.0_f32, LINE()))
@@ -143,7 +150,16 @@ fn card(app: &mut AppState, ui: &mut Ui, session: &Session, rect: Rect, actions:
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(rect.width() - 24.0);
+                    ui.set_min_height(rect.height() - 24.0);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            ui.cursor().min - Vec2::new(12.0, 12.0),
+                            Vec2::new(rect.width() - 22.0, 2.0),
+                        ),
+                        0,
+                        top_color,
+                    );
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         if let Some(agent) = &agent {
@@ -191,10 +207,14 @@ fn card(app: &mut AppState, ui: &mut Ui, session: &Session, rect: Rect, actions:
                     );
                     ui.add_space(8.0);
                     hline(ui, LINE());
-                    ui.add_space(10.0);
-                    if button(ui, "Open pane", BtnKind::Ghost).clicked() {
-                        actions.push(Action::GoLive(session.project.clone()));
-                    }
+                    // Stretch: the action row pins to the card bottom.
+                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                        ui.set_min_height(ui.available_height().max(0.0));
+                        ui.add_space(10.0);
+                        if button(ui, "Open pane", BtnKind::Ghost).clicked() {
+                            actions.push(Action::GoLive(session.project.clone()));
+                        }
+                    });
                 });
         },
     );

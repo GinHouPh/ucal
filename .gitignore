@@ -2,3 +2,4 @@
 /crates/*/target/
 
 artifacts/
+docs/ux-visual/__pycache__/

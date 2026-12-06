@@ -5,12 +5,16 @@
 use crate::actions::Action;
 use crate::app::{AppState, Modal, Page};
 use crate::theme::*;
-use crate::widgets::{status_dot, text};
-use eframe::egui::{self, Align, Color32, Layout, Sense, Stroke, Ui, Vec2};
+use crate::widgets::status_dot;
+use eframe::egui::{self, Color32, Sense, Stroke, Ui, Vec2};
 
 pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
+    // The honesty footer is a fixed block pinned below the scrolling list
+    // (`.sfoot { margin-top: auto }`), with its schema top border.
+    let footer_height = 58.0;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
+        .max_height((ui.available_height() - footer_height).max(160.0))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
 
@@ -83,63 +87,86 @@ pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     }
                 }
             }
-
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    crate::widgets::wrapped(
-                        ui,
-                        "Runs on this machine. No cloud service, no account.",
-                        sans(10.5),
-                        DIM(),
-                    );
-                    ui.add_space(3.0);
-                    text(
-                        ui,
-                        format!(
-                            "UCAL {} · v{}",
-                            if app.is_live() { "LIVE" } else { "PREVIEW" },
-                            env!("CARGO_PKG_VERSION")
-                        ),
-                        mono(9.0),
-                        DIM(),
-                    );
-                });
-            });
         });
+    // The fixed footer: 1px top border, 12px left gutter, honesty line and
+    // the engine/version readout - painted directly so no layout pass can
+    // push it around.
+    let (footer, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), footer_height),
+        Sense::hover(),
+    );
+    ui.painter().hline(
+        footer.x_range(),
+        footer.top() + 0.5,
+        Stroke::new(1.0_f32, LINE()),
+    );
+    let honesty = ui.painter().layout(
+        "Runs on this machine. No cloud service, no account.".to_owned(),
+        sans(10.5),
+        DIM(),
+        footer.width() - 24.0,
+    );
+    let honesty_height = honesty.size().y;
+    ui.painter().galley(
+        egui::pos2(footer.left() + 12.0, footer.top() + 9.0),
+        honesty,
+        DIM(),
+    );
+    let version = ui.painter().layout_no_wrap(
+        format!(
+            "UCAL {} \u{00b7} v{}",
+            if app.is_live() { "LIVE" } else { "PREVIEW" },
+            env!("CARGO_PKG_VERSION")
+        ),
+        mono(9.5),
+        DIM(),
+    );
+    ui.painter().galley(
+        egui::pos2(
+            footer.left() + 12.0,
+            footer.top() + 9.0 + honesty_height + 4.0,
+        ),
+        version,
+        DIM(),
+    );
 }
 
-/// `.sh`: section header with an optional trailing icon button.
+/// `.sh`: section header with an optional trailing icon button, drawn on one
+/// full-width row with explicit offsets. A nested right-to-left layout here
+/// used to inflate the ScrollArea's min content width by 18px, which pushed
+/// every row's status dots past the panel edge.
 fn header(ui: &mut Ui, label: &str, action: Option<(&str, &str)>) -> bool {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::click());
+    let label_galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), sans(11.0), DIM());
+    ui.painter().galley(
+        egui::pos2(
+            rect.left() + 12.0,
+            rect.center().y - label_galley.size().y / 2.0,
+        ),
+        label_galley,
+        DIM(),
+    );
     let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.add_space(12.0);
-        ui.add_space(4.0);
-        text(ui, label.to_owned(), sans(11.0), DIM());
-        if let Some((glyph, tip)) = action {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(12.0);
-                let (_, response) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
-                let rect = response.rect;
-                if response.hovered() {
-                    ui.painter().rect_filled(rect, cr(3), PANEL2());
-                }
-                let color = if response.hovered() { TEXT() } else { DIM() };
-                let galley = ui
-                    .painter()
-                    .layout_no_wrap(glyph.to_owned(), sans(11.0), color);
-                ui.painter()
-                    .galley(rect.center() - galley.size() / 2.0, galley, color);
-                if response.clicked() {
-                    clicked = true;
-                }
-                let _ = tip;
-            });
+    if let Some((glyph, _tip)) = action {
+        let button = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 32.0, rect.center().y - 10.0),
+            Vec2::splat(20.0),
+        );
+        let hit = ui.interact(button, ui.id().with(("ucal-sh-btn", label)), Sense::click());
+        if hit.hovered() {
+            ui.painter().rect_filled(button, cr(3), PANEL2());
         }
-        ui.add_space(12.0);
-    });
+        let color = if hit.hovered() { TEXT() } else { DIM() };
+        let galley = ui
+            .painter()
+            .layout_no_wrap(glyph.to_owned(), sans(11.0), color);
+        ui.painter()
+            .galley(button.center() - galley.size() / 2.0, galley, color);
+        clicked = hit.clicked();
+    }
     ui.add_space(5.0);
     clicked
 }
@@ -151,7 +178,6 @@ fn project_row(ui: &mut Ui, name: &str, count: usize) -> bool {
     if response.hovered() {
         ui.painter().rect_filled(rect, cr(3), PANEL());
     }
-    // Folder chip drawn directly: rows are painter-only surfaces.
     let chip = egui::Rect::from_min_size(
         egui::pos2(rect.left() + 12.0, rect.center().y - 8.0),
         Vec2::splat(16.0),
@@ -159,7 +185,7 @@ fn project_row(ui: &mut Ui, name: &str, count: usize) -> bool {
     ui.painter().rect_filled(chip, cr(4), FOLDER_BG());
     let glyph = ui
         .painter()
-        .layout_no_wrap("▱".to_owned(), sans(9.0), FOLDER_TEXT());
+        .layout_no_wrap("\u{25af}".to_owned(), sans(9.5), FOLDER_TEXT());
     ui.painter()
         .galley(chip.center() - glyph.size() / 2.0, glyph, FOLDER_TEXT());
     let name_galley = ui
@@ -187,6 +213,17 @@ fn project_row(ui: &mut Ui, name: &str, count: usize) -> bool {
     response.clicked()
 }
 
+/// The v2 glyph chip, drawn directly so rows stay painter-only surfaces.
+fn chip_at(ui: &mut Ui, x: f32, y: f32, icon: &str, style: (Color32, Color32), size: f32) {
+    let rect = eframe::egui::Rect::from_min_size(egui::pos2(x, y), Vec2::splat(size));
+    ui.painter().rect_filled(rect, cr(3), style.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(icon.to_owned(), semi(size * 0.55), style.1);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, style.1);
+}
+
 /// `.srow`: a session under its project - glyph, name over branch, status dot.
 /// Highlighted when it sits on the grid (`vis`) or owns the focus ring.
 fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session) -> bool {
@@ -208,7 +245,6 @@ fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session
     } else if on_grid || response.hovered() {
         ui.painter().rect_filled(rect, cr(0), PANEL());
     }
-    // Glyph chip at the prototype's 30px indent.
     chip_at(
         ui,
         rect.left() + 22.0,
@@ -230,7 +266,7 @@ fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session
     );
     let branch_galley = ui
         .painter()
-        .layout_no_wrap(session.branch.clone(), sans(10.0), DIM());
+        .layout_no_wrap(session.branch.clone(), sans(10.5), DIM());
     ui.painter().galley(
         egui::pos2(rect.left() + 48.0, rect.top() + 17.0),
         branch_galley,
@@ -238,22 +274,11 @@ fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session
     );
     status_dot(
         ui.painter(),
-        egui::pos2(rect.right() - 16.0, rect.center().y),
+        egui::pos2(rect.right() - 18.0, rect.center().y),
         4.0,
         session.status,
     );
     response.clicked()
-}
-
-/// The v2 glyph chip, drawn directly so rows stay painter-only surfaces.
-fn chip_at(ui: &mut Ui, x: f32, y: f32, icon: &str, style: (Color32, Color32), size: f32) {
-    let rect = eframe::egui::Rect::from_min_size(egui::pos2(x, y), Vec2::splat(size));
-    ui.painter().rect_filled(rect, cr(3), style.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(icon.to_owned(), semi(size * 0.55), style.1);
-    ui.painter()
-        .galley(rect.center() - galley.size() / 2.0, galley, style.1);
 }
 
 /// `.arow`: an agent with its health sub-label. Missing agents stay dim.
@@ -291,7 +316,7 @@ fn agent_row(
     let sub_color = if installed { MUTED() } else { DIM() };
     let sub_galley = ui
         .painter()
-        .layout_no_wrap(sub.to_owned(), sans(10.0), sub_color);
+        .layout_no_wrap(sub.to_owned(), sans(10.5), sub_color);
     ui.painter().galley(
         egui::pos2(rect.left() + 38.0, rect.top() + 17.0),
         sub_galley,

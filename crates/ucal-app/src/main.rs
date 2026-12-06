@@ -191,7 +191,7 @@ impl eframe::App for UcalApp {
                         left: 0,
                         right: 0,
                         top: 8,
-                        bottom: 8,
+                        bottom: 12,
                     }))
                     .show(ctx, |ui| {
                         rail::sidebar(&mut self.state, ui, &mut actions);
@@ -333,7 +333,7 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(12.0);
 
     // Brand: UCAL + the amber cursor block + the tag (hidden on narrow windows).
-    text(ui, "UCAL", semi(15.0), TEXT());
+    text(ui, "UCAL", semi(16.0), TEXT());
     let (cursor, _) = ui.allocate_exact_size(Vec2::new(8.0, 15.0), Sense::hover());
     ui.painter().rect_filled(cursor, cr(1), ACCENT());
     if ui.available_width() > 980.0 {

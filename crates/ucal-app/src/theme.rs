@@ -394,6 +394,10 @@ pub fn DEL() -> Color32 {
     palette().del
 }
 
+pub fn LINE2() -> Color32 {
+    palette().track
+}
+
 pub fn AMBER() -> Color32 {
     palette().amber
 }

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Interface polish (ux-visual audit)
+
+- Sidebar: fixed a layout inflation that pushed every row's status dot past
+  the panel edge (a nested right-to-left layout inside the section headers
+  widened the scroll content by 18px); the honesty footer is now a bordered
+  fixed block pinned below the list with a real left gutter; the sidebar and
+  inspector gained their schema hairline borders.
+- Compare cards fill their grid cell with the action row pinned to the bottom
+  and carry the schema's 2px agent-colour top border.
+- Type scale aligned to the schema: status pills and status-bar text 11px, tab
+  hints 10.5px, brand 16px, key-value rows 12px, tile meta 11px.
+- Toasts restyled to the v2 anatomy: panel fill, 1px border, 3px left edge in
+  the notice's status colour.
+- Live canvas: the redundant layout dropdown is gone (the top-bar switcher
+  owns layout), the control strip is evenly spaced, and the empty grid shows
+  the dotted empty-pane pattern with New session / Open an existing session.
+- Inspector: 12px top padding, 18px section rhythm, timeline rows on a stable
+  rail; status bar is 26px as specified.
+
 ## 0.6.0 - 2026-12-05
 
 ### The v2 interface (schema v2, `docs/design-schema-v2.md`)

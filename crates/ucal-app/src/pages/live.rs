@@ -18,10 +18,6 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         .iter()
         .map(|project| (project.id.clone(), project.name.clone()))
         .collect::<Vec<_>>();
-    let layouts = LayoutMode::ALL
-        .iter()
-        .map(|mode| (mode.key().to_string(), format!("Layout · {}", mode.label())))
-        .collect::<Vec<_>>();
 
     if !fullscreen {
         ui.horizontal(|ui| {
@@ -30,6 +26,12 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 if button(ui, "+ Launch agent", BtnKind::Primary).clicked() {
                     actions.push(Action::LaunchAgent);
                 }
+                ui.add_space(8.0);
+                if let Some(value) = select(ui, "live-project", &app.live_project, &projects, 170.0)
+                {
+                    actions.push(Action::SetLiveProject(value));
+                }
+                ui.add_space(8.0);
                 let back = if maximized {
                     "▦ Back to grid"
                 } else {
@@ -41,18 +43,6 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                     } else {
                         Action::BackOverview
                     });
-                }
-                if let Some(value) =
-                    select(ui, "live-layout", app.layout_mode.key(), &layouts, 170.0)
-                {
-                    if let Some(mode) = LayoutMode::ALL.into_iter().find(|mode| mode.key() == value)
-                    {
-                        actions.push(Action::SetLayout(mode));
-                    }
-                }
-                if let Some(value) = select(ui, "live-project", &app.live_project, &projects, 170.0)
-                {
-                    actions.push(Action::SetLiveProject(value));
                 }
             });
         });
@@ -153,15 +143,52 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         ),
     );
     if sessions.is_empty() {
-        let galley = ui.painter().layout(
-            "No agents are active in this project. Launch an agent to populate the live workspace."
-                .to_owned(),
+        // Schema v2 `.pane.empty`: the 18px dotted pattern and a centred
+        // pair of actions.
+        let dots = egui::Mesh::default();
+        let mut dot_mesh = dots;
+        let step = 18.0;
+        let mut y = grid.top() + step;
+        while y < grid.bottom() - step {
+            let mut x = grid.left() + step;
+            while x < grid.right() - step {
+                dot_mesh.colored_vertex(egui::pos2(x, y), LINE());
+                x += step;
+            }
+            y += step;
+        }
+        ui.painter().add(dot_mesh);
+        let label = ui.painter().layout(
+            "No agents are active in this project yet.".to_owned(),
             sans(12.0),
             MUTED(),
             (grid.width() - 40.0).max(120.0),
         );
-        ui.painter()
-            .galley(grid.center() - galley.size() / 2.0, galley, MUTED());
+        let block_w = label.size().x.max(260.0);
+        let block =
+            egui::Rect::from_center_size(grid.center(), Vec2::new(block_w, label.size().y + 52.0));
+        ui.painter().galley(
+            egui::pos2(block.center().x - label.size().x / 2.0, block.top()),
+            label,
+            MUTED(),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(
+                    egui::pos2(block.center().x - 130.0, block.bottom() + 4.0),
+                    Vec2::new(260.0, 40.0),
+                ))
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if button(ui, "+ New session", BtnKind::Primary).clicked() {
+                    actions.push(Action::LaunchAgent);
+                }
+                if button(ui, "Open an existing session", BtnKind::Ghost).clicked() {
+                    actions.push(Action::Go(crate::app::Page::Sessions));
+                }
+            },
+        );
         return;
     }
 
