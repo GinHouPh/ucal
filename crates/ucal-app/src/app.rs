@@ -72,9 +72,8 @@ pub fn route_escape(
         EscapeRoute::ExitFullscreen
     } else if modal_open {
         EscapeRoute::CloseDialog
-    } else if terminal_focused {
-        EscapeRoute::None
     } else {
+        // Terminal focused or not: with no dialog open nobody claims Esc.
         EscapeRoute::None
     }
 }
