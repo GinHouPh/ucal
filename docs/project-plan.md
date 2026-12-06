@@ -583,7 +583,13 @@ above the tile (the grid still offset below the unpainted controls strip) -
 the tile now owns the canvas outright. The app launches maximized. A
 density pass trims the chubby chrome: sidebar 246 to 218, page padding 25
 to 18, panel padding 13/14 to 10/11, cards 168/198/224 to 148/176/196, and
-the live tile header/footer 41/28 to 34/24 with 8 px gaps. The first cut
+the live tile header/footer 41/28 to 34/24 with 8 px gaps. Follow-ups:
+focusing a session no longer teleports to the Overview (selection + toast),
+icon buttons got real hit targets, and `docs/screens/refresh.ps1` regenerates
+the static shots. The tall-window trick (window taller than the screen, top
+off-screen, PrintWindow still captures) finally let the Team config buttons
+be click-verified: export wrote the TOML beside the registry and an import
+through the real dialog merged a probe agent into it. The first cut
 clipped the project card's action row (the shell inset still took 28 px
 vertical); the card interior inset dropped to 10 and project cards settled
 at 158 px, verified button-row-clear on projects, agents and profiles.

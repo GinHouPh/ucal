@@ -83,9 +83,15 @@ impl AppState {
             Action::CloseModal => self.modal = None,
             Action::ConfirmModal => self.confirm_modal(),
             Action::FocusSession(id) => {
-                self.selected_session = id;
+                // Selecting a session is not navigation: it used to teleport
+                // the user to the Overview, which read as a misclick. The
+                // selection is visible on the Overview focus panel whenever
+                // they go there; here it is confirmed by a toast.
+                self.selected_session = id.clone();
                 self.live_fullscreen = false;
-                self.page = Page::Overview;
+                if let Some(session) = self.session(&id) {
+                    self.notify(format!("Focused {}", session.title));
+                }
             }
             Action::GoLive(id) => {
                 if !id.is_empty() {

@@ -42,7 +42,9 @@ pub fn button(ui: &mut Ui, label: &str, kind: BtnKind) -> Response {
             MUTED(),
             Some(PANEL()),
             Some(LINE()),
-            Vec2::new(7.0, 4.0),
+            // A generous hit target: icon buttons are small glyphs and were
+            // easy to miss (the sidebar chevron especially).
+            Vec2::new(12.0, 9.0),
             TEXT(),
             Some(PANEL()),
             Some(HOVER_LINE()),

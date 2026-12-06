@@ -4,6 +4,14 @@
 
 ### Changed
 
+- Focusing a session no longer teleports to the Overview: the selection is
+  made (and confirmed with a toast); the focus panel is there when you go.
+- Icon buttons (sidebar chevron, bell, theme) have a larger hit target.
+- A `docs/screens/refresh.ps1` task regenerates the three static README
+  screenshots in one command.
+
+### Changed
+
 - A density pass trims the chrome: the sidebar is 218 px instead of 246,
   page and panel padding shrink (25 px page top to 18, cards 13 to 10),
   project/agent/profile cards lose 16-28 px of height, and the live tile's
