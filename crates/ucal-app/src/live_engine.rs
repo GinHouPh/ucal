@@ -4173,7 +4173,9 @@ args = ",
             "env = { UCAL_AGENT_ENV = \"from-agent\" }
 args = ",
         );
-        let mut engine = engine_with(&config);
+        // The OS keychain is not available on CI; the in-memory one is.
+        let mut engine =
+            engine_with(&config).with_keychain(std::sync::Arc::new(MemoryKeychain::default()));
         engine.dispatch(Command::AddProfile {
             project: None,
             name: "Override".into(),
