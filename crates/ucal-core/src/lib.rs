@@ -3879,6 +3879,7 @@ mod tests {
         }
     }
 
+    #[test]
     fn stopping_one_session_does_not_change_another() {
         let metadata = SessionMetadata {
             project_dir: std::env::temp_dir().display().to_string(),
