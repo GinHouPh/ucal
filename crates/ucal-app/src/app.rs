@@ -948,8 +948,7 @@ args = []
         });
         app.tick();
         assert!(
-            !app
-                .snapshot
+            !app.snapshot
                 .projects
                 .iter()
                 .find(|project| project.name == "vanishing")
@@ -987,8 +986,7 @@ args = []
             panic!("expected a refusal, got {events:?}");
         };
         assert!(
-            message.contains("vanishing")
-                && message.contains("Edit the project"),
+            message.contains("vanishing") && message.contains("Edit the project"),
             "the refusal names the project and the fix: {message}"
         );
         // Editing the path relocates the project and launching works.
