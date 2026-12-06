@@ -1,379 +1,301 @@
-//! Sidebar navigation rail (`aside.sidebar`).
+//! Schema v2 sidebar (`aside.side`): projects with their sessions, agents with
+//! quick launch, and the honesty footer. Replaces the v1 navigation rail - the
+//! pages it used to list live in the top-bar tabs and overflow menu now.
 
 use crate::actions::Action;
 use crate::app::{AppState, Modal, Page};
-use crate::chrome;
 use crate::theme::*;
-use crate::widgets::{button, text, BtnKind};
-use eframe::egui::{self, Align, Layout, Response, Sense, Stroke, Ui, Vec2};
+use crate::widgets::{status_dot, text};
+use eframe::egui::{self, Align, Color32, Layout, Sense, Stroke, Ui, Vec2};
 
 pub fn sidebar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let collapsed = app.sidebar_collapsed;
-    let height = (ui.available_height() - 10.0).max(220.0);
-    // The rail is the full window height now, so it is a flat surface with a
-    // single visible edge (the right one) instead of a floating rounded card.
-    egui::Frame::new()
-        .fill(SIDE_RAIL())
-        .stroke(Stroke::new(1.0_f32, BRAND_LINE()))
-        .inner_margin(egui::Margin::symmetric(10, 0))
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(height);
-            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
 
-            brand(ui, collapsed);
-            if !collapsed {
-                nav_label(ui, "Workspace", None);
-            }
-            let items: [(Page, &str, &str); 4] = [
-                (Page::Overview, "◫", "Overview"),
-                (Page::Sessions, "▦", "All sessions"),
-                (Page::Activity, "◷", "Activity"),
-                (Page::Agents, "◇", "Agent library"),
-            ];
-            for (page, glyph, label) in items {
-                let badge = (page == Page::Sessions).then(|| format!("{:02}", app.active_count()));
-                if nav_item(ui, glyph, label, app.page == page, badge, collapsed).clicked() {
-                    actions.push(Action::Go(page));
-                }
-            }
-            if !collapsed {
-                nav_label(ui, "Manage", None);
-            }
-            let manage: [(Page, &str, &str); 3] = [
-                (Page::Projects, "▱", "Projects"),
-                (Page::Profiles, "◈", "Profiles"),
-                (Page::Settings, "⚙", "Settings"),
-            ];
-            for (page, glyph, label) in manage {
-                if nav_item(ui, glyph, label, app.page == page, None, collapsed).clicked() {
-                    actions.push(Action::Go(page));
-                }
-            }
-
-            let pinned_header = if collapsed {
-                None
-            } else {
-                nav_label(ui, "Pinned projects", Some("+"))
-            };
-            if pinned_header == Some(true) {
+            if header(ui, "Projects", Some(("+", "New session (Alt+N)"))) {
                 actions.push(Action::OpenModal(Modal::AddProject {
                     name: String::new(),
                     path: String::new(),
                     branch: "main".into(),
                 }));
             }
-            let pinned = app
-                .projects()
-                .iter()
-                .filter(|project| project.pinned)
-                .cloned()
-                .collect::<Vec<_>>();
-            for project in pinned {
-                let count = app.project_session_count(&project.id);
-                if project_item(
-                    ui,
-                    &project.id,
-                    &project.name,
-                    &project.path,
-                    count,
-                    app.selected_project == project.id,
-                    collapsed,
-                )
-                .clicked()
-                {
-                    actions.push(Action::ProjectOpen(project.id.clone()));
+            let projects = app.projects().to_vec();
+            for project in &projects {
+                let sessions = app
+                    .sessions()
+                    .iter()
+                    .filter(|session| session.project == project.id)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if project_row(ui, &project.name, sessions.len()) {
+                    actions.push(Action::SetLiveProject(project.id.clone()));
+                }
+                for session in &sessions {
+                    if session_row(app, ui, session) {
+                        actions.push(Action::SetLiveProject(project.id.clone()));
+                        actions.push(Action::FocusSession(session.id.clone()));
+                        actions.push(Action::Go(Page::Live));
+                    }
                 }
             }
 
-            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                let version = egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(10, 12))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            if collapsed {
-                                return;
-                            }
-                            text(
-                                ui,
-                                if app.engine_label == "live" {
-                                    "UCAL LIVE"
-                                } else {
-                                    "UCAL PREVIEW"
-                                },
-                                mono(9.0),
-                                if app.engine_label == "live" {
-                                    GREEN()
-                                } else {
-                                    DIM()
-                                },
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                text(
-                                    ui,
-                                    format!("v{}", env!("CARGO_PKG_VERSION")),
-                                    mono(9.0),
-                                    DIM(),
-                                );
-                            });
-                        });
-                    })
-                    .response;
-                ui.painter().hline(
-                    version.rect.x_range(),
-                    version.rect.top() - 0.5,
-                    Stroke::new(1.0_f32, LINE()),
-                );
-                if nav_item(ui, "?", "Help & shortcuts", false, None, collapsed).clicked() {
-                    actions.push(Action::Help);
+            if header(ui, "Agents", Some(("◇", "Open the registry"))) {
+                actions.push(Action::Go(Page::Agents));
+            }
+            let agents = app.agents().to_vec();
+            for agent in &agents {
+                let sub = if agent.installed {
+                    if agent.version.is_empty() {
+                        "ready".to_owned()
+                    } else {
+                        format!("v{}", agent.version)
+                    }
+                } else {
+                    "not found".to_owned()
+                };
+                if agent_row(
+                    ui,
+                    &agent.icon,
+                    agent.style.chip(),
+                    &agent.name,
+                    &sub,
+                    agent.installed,
+                ) {
+                    if agent.installed {
+                        actions.push(Action::OpenModal(Modal::Launch {
+                            agent: agent.id.clone(),
+                            project: app.live_project.clone(),
+                            profile: app
+                                .profiles()
+                                .first()
+                                .map(|profile| profile.id.clone())
+                                .unwrap_or_default(),
+                            label: agent.name.clone(),
+                        }));
+                    } else {
+                        actions.push(Action::Go(Page::Agents));
+                        app.notify(format!(
+                            "{} is not installed - open the registry to see install steps.",
+                            agent.name
+                        ));
+                    }
                 }
-                if nav_item(ui, "⚙", "Preferences", false, None, collapsed).clicked() {
-                    actions.push(Action::Go(Page::Settings));
-                }
-                ui.add_space(8.0);
-            });
-        });
-}
+            }
 
-fn brand(ui: &mut Ui, collapsed: bool) {
-    let ctx = ui.ctx().clone();
-    let width = ui.available_width();
-    // One header-height row, so the rail top and the top bar line up.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width.max(1.0), 34.0), Sense::hover());
-    chrome::title_drag(ui, "ucal-rail-drag", rect, &ctx);
-    let size = 22.0;
-    let logo_rect = if collapsed {
-        egui::Rect::from_center_size(rect.center(), Vec2::splat(size))
-    } else {
-        egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 7.0, rect.center().y - size / 2.0),
-            Vec2::splat(size),
-        )
-    };
-    ui.painter().rect_filled(
-        logo_rect,
-        cr(9),
-        eframe::egui::Color32::from_rgb(0xbf, 0xf4, 0xd5),
-    );
-    let galley = ui.painter().layout_no_wrap(
-        "u".to_owned(),
-        black(14.0),
-        eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
-    );
-    ui.painter().galley(
-        logo_rect.center() - galley.size() / 2.0,
-        galley,
-        eframe::egui::Color32::from_rgb(0x10, 0x25, 0x1a),
-    );
-    if !collapsed {
-        let brand = ui
-            .painter()
-            .layout_no_wrap("ucal".to_owned(), black(13.0), TEXT());
-        ui.painter().galley(
-            egui::pos2(
-                logo_rect.right() + 10.0,
-                rect.center().y - brand.size().y / 2.0,
-            ),
-            brand,
-            TEXT(),
-        );
-    }
-    ui.add_space(2.0);
-}
-
-fn nav_label(ui: &mut Ui, label: &str, action: Option<&str>) -> Option<bool> {
-    let mut clicked = false;
-    egui::Frame::new()
-        .inner_margin(egui::Margin {
-            left: 10,
-            right: 10,
-            top: 12,
-            bottom: 7,
-        })
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
-                text(ui, label.to_uppercase(), mono(9.0), DIM());
-                if let Some(glyph) = action {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if button(ui, glyph, BtnKind::Small).clicked() {
-                            clicked = true;
-                        }
-                    });
-                }
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    crate::widgets::wrapped(
+                        ui,
+                        "Runs on this machine. No cloud service, no account.",
+                        sans(10.5),
+                        DIM(),
+                    );
+                    ui.add_space(3.0);
+                    text(
+                        ui,
+                        format!(
+                            "UCAL {} · v{}",
+                            if app.is_live() { "LIVE" } else { "PREVIEW" },
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                        mono(9.0),
+                        DIM(),
+                    );
+                });
             });
         });
-    action.map(|_| clicked)
 }
 
-fn nav_item(
-    ui: &mut Ui,
-    glyph: &str,
-    label: &str,
-    active: bool,
-    badge: Option<String>,
-    collapsed: bool,
-) -> Response {
-    let width = ui.available_width();
-    let height = if collapsed { 36.0 } else { 34.0 };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let hovered = response.hovered();
-    if active {
-        ui.painter().rect_filled(rect, cr(8), NAV_ACTIVE_BG());
-    } else if hovered {
-        ui.painter().rect_filled(rect, cr(8), PANEL2());
-    }
-    let color = if active {
-        NAV_ACTIVE_TEXT()
-    } else if hovered {
-        TEXT()
-    } else {
-        MUTED()
-    };
-    let glyph_galley = ui
-        .painter()
-        .layout_no_wrap(glyph.to_owned(), sans(14.0), color);
-    if collapsed {
-        ui.painter().galley(
-            rect.center() - glyph_galley.size() / 2.0,
-            glyph_galley,
-            color,
-        );
-    } else {
-        let glyph_x = rect.left() + 10.0 + (17.0 - glyph_galley.size().x) / 2.0;
-        ui.painter().galley(
-            egui::pos2(glyph_x, rect.center().y - glyph_galley.size().y / 2.0),
-            glyph_galley,
-            color,
-        );
-        let label_galley = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), sans(12.0), color);
-        ui.painter().galley(
-            egui::pos2(
-                rect.left() + 37.0,
-                rect.center().y - label_galley.size().y / 2.0,
-            ),
-            label_galley,
-            color,
-        );
-        if let Some(badge) = badge {
-            let galley = ui.painter().layout_no_wrap(badge, mono(10.0), DIM());
-            ui.painter().galley(
-                egui::pos2(
-                    rect.right() - 10.0 - galley.size().x,
-                    rect.center().y - galley.size().y / 2.0,
-                ),
-                galley,
-                DIM(),
-            );
+/// `.sh`: section header with an optional trailing icon button.
+fn header(ui: &mut Ui, label: &str, action: Option<(&str, &str)>) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_space(12.0);
+        ui.add_space(4.0);
+        text(ui, label.to_owned(), sans(11.0), DIM());
+        if let Some((glyph, tip)) = action {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(12.0);
+                let (_, response) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
+                let rect = response.rect;
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, cr(3), PANEL2());
+                }
+                let color = if response.hovered() { TEXT() } else { DIM() };
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(glyph.to_owned(), sans(11.0), color);
+                ui.painter()
+                    .galley(rect.center() - galley.size() / 2.0, galley, color);
+                if response.clicked() {
+                    clicked = true;
+                }
+                let _ = tip;
+            });
         }
-    }
-    let hover = if collapsed {
-        label.to_string()
-    } else {
-        String::new()
-    };
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if hover.is_empty() {
-        response
-    } else {
-        response.on_hover_text(hover)
-    }
+        ui.add_space(12.0);
+    });
+    ui.add_space(5.0);
+    clicked
 }
 
-fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, width: f32) -> String {
+/// `.proj`: a workspace row with its session count.
+fn project_row(ui: &mut Ui, name: &str, count: usize) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, cr(3), PANEL());
+    }
+    // Folder chip drawn directly: rows are painter-only surfaces.
+    let chip = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 12.0, rect.center().y - 8.0),
+        Vec2::splat(16.0),
+    );
+    ui.painter().rect_filled(chip, cr(4), FOLDER_BG());
+    let glyph = ui
+        .painter()
+        .layout_no_wrap("▱".to_owned(), sans(9.0), FOLDER_TEXT());
+    ui.painter()
+        .galley(chip.center() - glyph.size() / 2.0, glyph, FOLDER_TEXT());
+    let name_galley = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), sans(11.5), TEXT());
+    ui.painter().galley(
+        egui::pos2(
+            rect.left() + 34.0,
+            rect.center().y - name_galley.size().y / 2.0,
+        ),
+        name_galley,
+        TEXT(),
+    );
+    let count_galley = ui
+        .painter()
+        .layout_no_wrap(count.to_string(), mono(9.5), DIM());
+    ui.painter().galley(
+        egui::pos2(
+            rect.right() - 12.0 - count_galley.size().x,
+            rect.center().y - count_galley.size().y / 2.0,
+        ),
+        count_galley,
+        DIM(),
+    );
+    response.clicked()
+}
+
+/// `.srow`: a session under its project - glyph, name over branch, status dot.
+/// Highlighted when it sits on the grid (`vis`) or owns the focus ring.
+fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    let on_grid = app
+        .live_sessions()
+        .iter()
+        .any(|visible| visible.id == session.id);
+    let focused = app.focused_tile.as_deref() == Some(session.id.as_str());
+    let agent = app.agent(&session.agent);
+    let style = agent
+        .map(|agent| agent.style.chip())
+        .unwrap_or((PANEL3(), TEXT()));
+    if focused {
+        ui.painter().rect_filled(rect, cr(0), PANEL2());
+        ui.painter()
+            .vline(rect.left(), rect.y_range(), Stroke::new(2.0_f32, style.0));
+    } else if on_grid || response.hovered() {
+        ui.painter().rect_filled(rect, cr(0), PANEL());
+    }
+    // Glyph chip at the prototype's 30px indent.
+    chip_at(
+        ui,
+        rect.left() + 22.0,
+        rect.center().y - 10.0,
+        agent.map(|a| a.icon.as_str()).unwrap_or("?"),
+        style,
+        20.0,
+    );
+    let name = agent
+        .map(|agent| agent.name.clone())
+        .unwrap_or_else(|| session.agent.clone());
+    let name_galley = ui
+        .painter()
+        .layout_no_wrap(name.clone(), sans(11.5), TEXT());
+    ui.painter().galley(
+        egui::pos2(rect.left() + 48.0, rect.top() + 5.0),
+        name_galley,
+        TEXT(),
+    );
+    let branch_galley = ui
+        .painter()
+        .layout_no_wrap(session.branch.clone(), sans(10.0), DIM());
+    ui.painter().galley(
+        egui::pos2(rect.left() + 48.0, rect.top() + 17.0),
+        branch_galley,
+        DIM(),
+    );
+    status_dot(
+        ui.painter(),
+        egui::pos2(rect.right() - 16.0, rect.center().y),
+        4.0,
+        session.status,
+    );
+    response.clicked()
+}
+
+/// The v2 glyph chip, drawn directly so rows stay painter-only surfaces.
+fn chip_at(ui: &mut Ui, x: f32, y: f32, icon: &str, style: (Color32, Color32), size: f32) {
+    let rect = eframe::egui::Rect::from_min_size(egui::pos2(x, y), Vec2::splat(size));
+    ui.painter().rect_filled(rect, cr(3), style.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font.clone(), TEXT());
-    if galley.size().x <= width {
-        return text.to_owned();
-    }
-    let mut result = String::new();
-    for character in text.chars() {
-        let candidate = format!("{result}{character}…");
-        let measured = ui
-            .painter()
-            .layout_no_wrap(candidate.clone(), font.clone(), TEXT());
-        if measured.size().x > width {
-            break;
-        }
-        result.push(character);
-    }
-    result.push('…');
-    result
+        .layout_no_wrap(icon.to_owned(), semi(size * 0.55), style.1);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, style.1);
 }
 
-fn project_item(
+/// `.arow`: an agent with its health sub-label. Missing agents stay dim.
+fn agent_row(
     ui: &mut Ui,
-    id: &str,
+    icon: &str,
+    style: (Color32, Color32),
     name: &str,
-    path: &str,
-    count: usize,
-    selected: bool,
-    collapsed: bool,
-) -> Response {
+    sub: &str,
+    installed: bool,
+) -> bool {
     let width = ui.available_width();
-    let height = if collapsed { 43.0 } else { 47.0 };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    if selected || response.hovered() {
-        ui.painter().rect_filled(rect, cr(8), PANEL2());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, cr(0), PANEL());
     }
-    let chip = 20.0;
-    let chip_size = if collapsed { 27.0 } else { chip };
-    let chip_rect = if collapsed {
-        egui::Rect::from_center_size(rect.center(), Vec2::splat(chip_size))
-    } else {
-        egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 10.0, rect.center().y - chip_size / 2.0),
-            Vec2::splat(chip_size),
-        )
-    };
-    ui.painter().rect_filled(chip_rect, cr(6), FOLDER_BG());
-    let folder = ui
-        .painter()
-        .layout_no_wrap("▱".to_owned(), sans(chip_size * 0.55), FOLDER_TEXT());
-    ui.painter().galley(
-        chip_rect.center() - folder.size() / 2.0,
-        folder,
-        FOLDER_TEXT(),
+    chip_at(
+        ui,
+        rect.left() + 12.0,
+        rect.center().y - 10.0,
+        icon,
+        style,
+        20.0,
     );
-    if !collapsed {
-        let available = rect.right() - 10.0 - 34.0 - (chip_rect.right() + 8.0);
-        let name = truncate_to_width(ui, name, semi(11.0), available.max(24.0));
-        let name_galley = ui.painter().layout_no_wrap(name, semi(11.0), TEXT());
-        ui.painter().galley(
-            egui::pos2(chip_rect.right() + 8.0, rect.top() + 9.0),
-            name_galley,
-            TEXT(),
-        );
-        let path_galley = ui
-            .painter()
-            .layout_no_wrap(path.to_owned(), mono(9.0), DIM());
-        ui.painter().galley(
-            egui::pos2(chip_rect.right() + 8.0, rect.top() + 26.0),
-            path_galley,
-            DIM(),
-        );
-        let count_galley = ui
-            .painter()
-            .layout_no_wrap(count.to_string(), mono(9.0), GREEN());
-        ui.painter().galley(
-            egui::pos2(
-                rect.right() - 10.0 - count_galley.size().x,
-                rect.top() + 10.0,
-            ),
-            count_galley,
-            GREEN(),
-        );
-    }
-    let _ = id;
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if collapsed {
-        response.on_hover_text(name.to_string())
-    } else {
-        response
-    }
+    let name_galley = ui.painter().layout_no_wrap(
+        name.to_owned(),
+        sans(11.5),
+        if installed { TEXT() } else { DIM() },
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 38.0, rect.top() + 5.0),
+        name_galley,
+        if installed { TEXT() } else { DIM() },
+    );
+    let sub_color = if installed { MUTED() } else { DIM() };
+    let sub_galley = ui
+        .painter()
+        .layout_no_wrap(sub.to_owned(), sans(10.0), sub_color);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 38.0, rect.top() + 17.0),
+        sub_galley,
+        sub_color,
+    );
+    response.clicked()
 }

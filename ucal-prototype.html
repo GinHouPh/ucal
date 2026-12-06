@@ -1,0 +1,931 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UCAL · Universal CLI Agent Launcher (prototype)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+  --bg:#071012;--bg2:#0a1518;--panel:#0d1a1d;--panel2:#112226;
+  --line:#1a2e33;--line2:#25414a;
+  --tx:#dfe8e0;--dim:#85a0a0;--mute:#566f72;
+  --accent:#f2b84b;--accent-ink:#1b1200;
+  --run:#6fe3b4;--wait:#f2b84b;--idle:#7f9a9c;--err:#ff7466;
+  --add:#6fe3b4;--del:#ff8a7a;--info:#7cb7ff;
+  --stripe:rgba(255,255,255,.016);
+}
+[data-theme=light]{
+  --bg:#e9ecdf;--bg2:#e1e5d5;--panel:#f6f7ee;--panel2:#eef1e3;
+  --line:#d3d9c4;--line2:#bcc5a8;
+  --tx:#1c2a23;--dim:#52665c;--mute:#7d9086;
+  --accent:#a85a00;--accent-ink:#fff;
+  --run:#0b7a55;--wait:#a85a00;--idle:#5f7168;--err:#b8321f;
+  --add:#0b7a55;--del:#b8321f;--info:#1f5fc0;
+  --stripe:rgba(70,120,80,.075);
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--tx);font:13px/1.5 var(--mono);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+kbd{font:500 10.5px var(--mono);padding:1px 5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:3px;color:var(--dim);background:var(--bg2);white-space:nowrap}
+.ic{width:15px;height:15px;flex:none}
+.dim{color:var(--dim)}.mute{color:var(--mute)}
+mark{background:color-mix(in srgb,var(--accent) 35%,transparent);color:inherit;border-radius:2px}
+
+/* status vocabulary: color + shape, never color alone */
+.s-running{--sc:var(--run)}.s-waiting{--sc:var(--wait)}.s-idle{--sc:var(--idle)}.s-error{--sc:var(--err)}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--sc,var(--idle));flex:none}
+.s-running .dot{animation:pulse 1.6s ease-in-out infinite}
+.s-waiting .dot{box-shadow:0 0 0 3px color-mix(in srgb,var(--wait) 28%,transparent)}
+.s-idle .dot{background:none;border:1.5px solid var(--idle)}
+.s-error .dot{border-radius:1px;transform:rotate(45deg)}
+
+/* shell */
+.app{display:grid;height:100vh;height:100dvh;grid-template-rows:46px 1fr 26px;grid-template-columns:262px 1fr 300px;grid-template-areas:"top top top" "side main ins" "sbar sbar sbar"}
+.app.noins{grid-template-columns:262px 1fr;grid-template-areas:"top top" "side main" "sbar sbar"}
+.app.noins .ins{display:none}
+.top{grid-area:top;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--bg2);min-width:0}
+.brand{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.logo{font-weight:600;font-size:16px;letter-spacing:.14em}
+.cursor{width:9px;height:16px;background:var(--accent);display:inline-block;transform:translateY(3px);animation:blink 1.1s steps(1) infinite}
+.tag{color:var(--mute);font-size:11px}
+.tabs{display:flex;gap:2px;margin-left:12px}
+.tab{padding:6px 10px;border-radius:3px;color:var(--dim);display:flex;gap:7px;align-items:center;white-space:nowrap}
+.tab:hover{color:var(--tx);background:var(--panel)}
+.tab.on{color:var(--tx);background:var(--panel2);box-shadow:inset 0 -2px 0 var(--accent)}
+.tab kbd{opacity:.65}
+.spacer{flex:1}
+.cmdk{display:flex;gap:8px;align-items:center;min-width:230px;padding:5px 10px;border:1px solid var(--line2);border-radius:3px;color:var(--dim);background:var(--bg)}
+.cmdk:hover{border-color:var(--dim)}
+.cmdk span.grow{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cbtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.card .cbtns .btn{flex:1 1 auto;justify-content:center}
+.seg{display:flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
+.seg button{padding:5px 8px;color:var(--dim);display:flex}
+.seg button.on{background:var(--panel2);color:var(--accent)}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 7px;border-radius:3px;color:var(--dim)}
+.ib:hover{background:var(--panel2);color:var(--tx)}
+.ib.on{color:var(--accent)}
+.menu-only{display:none}
+.bell{position:relative}
+.bell b{position:absolute;top:-1px;right:-2px;background:var(--accent);color:var(--accent-ink);font-size:9.5px;border-radius:99px;padding:0 4px;font-weight:600}
+.btn{padding:6px 12px;border:1px solid var(--line2);border-radius:3px;background:var(--panel);display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
+.btn:hover{border-color:var(--dim)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.btn.ghost{background:none}
+.btn.danger{color:var(--err)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.field{background:var(--bg);border:1px solid var(--line2);border-radius:3px;padding:6px 9px;width:100%}
+.field:focus{border-color:var(--accent);outline:0}
+textarea.field{resize:vertical;min-height:70px}
+.sample{font-size:10.5px;padding:1px 7px;border:1px dashed var(--line2);border-radius:99px;color:var(--mute);white-space:nowrap}
+
+/* sidebar */
+.side{grid-area:side;border-right:1px solid var(--line);background:var(--bg2);overflow:auto;display:flex;flex-direction:column;min-height:0}
+.sh{display:flex;justify-content:space-between;align-items:center;padding:12px 10px 4px 12px;color:var(--mute);font-size:11.5px}
+.proj{padding:6px 12px;display:flex;gap:8px;align-items:center;color:var(--dim)}
+.srow,.arow{display:flex;align-items:center;gap:9px;width:100%;padding:6px 12px 6px 30px;text-align:left;border-left:2px solid transparent}
+.arow{padding-left:12px}
+.srow:hover,.arow:hover{background:var(--panel)}
+.srow.vis{background:var(--panel)}
+.srow.focus{border-left-color:var(--c);background:var(--panel2)}
+.nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm small{color:var(--mute);display:block;font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.glyph{width:20px;height:20px;border-radius:3px;display:inline-grid;place-items:center;font-weight:600;font-size:11px;color:#06100f;background:var(--c,var(--idle));flex:none}
+.arow.missing{opacity:.55}
+.sfoot{margin-top:auto;padding:12px;color:var(--mute);font-size:11px;border-top:1px solid var(--line)}
+
+/* main + panes */
+.main{grid-area:main;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
+.view{display:none;flex:1;min-height:0;flex-direction:column}
+.view.on{display:flex}
+.grid{flex:1;min-height:0;display:grid;gap:1px;background:var(--line)}
+.grid.l1{grid-template-columns:1fr}
+.grid.l2{grid-template-columns:1fr 1fr}
+.grid.l4{grid-template:1fr 1fr/1fr 1fr}
+.grid.lw{grid-template:1fr 1fr/1.35fr 1fr}
+.grid.lw .pane:first-child{grid-row:1/3}
+.pane{background:var(--panel);display:flex;flex-direction:column;min-width:0;min-height:0;border-top:2px solid var(--c,var(--line2))}
+.pane.focus{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 55%,transparent)}
+.ph{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line);min-height:44px}
+.ht{display:flex;flex-direction:column;min-width:0;flex:1}
+.ht b{font-weight:600}
+.ht .meta{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:10px;align-items:center}
+.br{display:inline-flex;gap:4px;align-items:center}
+.stat{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid color-mix(in srgb,var(--sc) 45%,transparent);border-radius:99px;color:var(--sc);font-size:11px;white-space:nowrap}
+.stat .el{color:var(--dim);font-variant-numeric:tabular-nums}
+.acts{display:flex;gap:1px}
+.pb{flex:1;min-height:0;overflow:auto;padding:6px 0 10px}
+.blk{display:grid;grid-template-columns:44px 16px 1fr;gap:0 7px;padding:3px 12px 3px 6px;align-items:start}
+.blk:nth-child(even){background:var(--stripe)}
+.ts{color:var(--mute);font-size:10.5px;text-align:right;padding-top:2px;font-variant-numeric:tabular-nums}
+.gl{color:var(--dim);text-align:center}
+.bc{min-width:0;overflow-wrap:anywhere}
+.user .gl,.user .who{color:var(--accent)}
+.user .bc{font-weight:500}
+.think .bc{color:var(--dim);font-style:italic}
+.tool .bc{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}
+.chip{padding:0 7px;border:1px solid var(--line2);border-radius:3px;color:var(--info);font-size:11.5px}
+.tool .out{color:var(--mute);font-size:11.5px}
+.say .gl{color:var(--c)}
+.sys .bc{color:var(--mute);font-size:11.5px}
+.err .bc,.err .gl{color:var(--err)}
+.diff,.run{border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--bg)}
+.dh,.rh{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line);font-size:11.5px;background:var(--panel2)}
+.dh .a{color:var(--add)}.dh .d{color:var(--del)}
+.dl{display:grid;grid-template-columns:34px 14px 1fr;font-size:12px;white-space:pre-wrap}
+.dl .ln{color:var(--mute);text-align:right;padding-right:6px;user-select:none}
+.dl.add{background:color-mix(in srgb,var(--add) 11%,transparent)}.dl.add .sg{color:var(--add)}
+.dl.del{background:color-mix(in srgb,var(--del) 11%,transparent)}.dl.del .sg{color:var(--del)}
+.run pre{padding:6px 8px;font:inherit;font-size:11.5px;color:var(--dim);white-space:pre-wrap}
+.badge{padding:0 6px;border-radius:3px;font-size:10.5px;border:1px solid currentColor;white-space:nowrap}
+.badge.ok{color:var(--run)}.badge.bad{color:var(--err)}.badge.note{color:var(--accent)}
+.ask{border:1px solid var(--wait);border-radius:3px;padding:8px 10px;background:color-mix(in srgb,var(--wait) 9%,transparent)}
+.ask.done{border-color:var(--line2);background:none;color:var(--dim)}
+.aq{font-weight:500;margin-bottom:8px}
+.ab{display:flex;gap:8px}
+.pf{display:flex;align-items:center;gap:8px;padding:5px 8px 5px 12px;border-top:1px solid var(--line);background:var(--bg2)}
+.pf:focus-within{box-shadow:inset 0 2px 0 var(--accent)}
+.pf .sig{color:var(--accent)}
+.pf input{flex:1;background:none;border:0;outline:0;padding:5px 0;min-width:0}
+.pane.empty{border-top-color:var(--line2);background:var(--bg);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:18px 18px;display:grid;place-items:center;text-align:center}
+.emp{display:flex;flex-direction:column;gap:10px;align-items:center;padding:20px}
+.emp .big{color:var(--mute);font-size:12px}
+.bcbar{display:none;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel2);flex-wrap:wrap}
+.bcbar.on{display:flex}
+.bcbar form{display:flex;gap:8px;flex:1;min-width:260px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chipsel{padding:3px 9px 3px 4px;border:1px solid var(--line2);border-radius:99px;display:inline-flex;gap:6px;align-items:center;color:var(--dim)}
+.chipsel.on{color:var(--tx);border-color:var(--c)}
+.chipsel .glyph{width:16px;height:16px;font-size:9.5px;border-radius:99px}
+
+/* pages */
+.page{overflow:auto;padding:18px 22px 40px;flex:1;min-height:0}
+.phead{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:14px}
+.page h1{font-size:16px;font-weight:600}
+.page h2,.h3{font-size:12.5px;font-weight:600;margin:20px 0 8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.card{border:1px solid var(--line);background:var(--panel);border-top:2px solid var(--c);border-radius:3px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.card.best{box-shadow:0 0 0 1px var(--run)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12px}
+.kv dt{color:var(--mute)}.kv dd{text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{display:flex;height:8px;background:var(--bg);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%}.bar .a{background:var(--add)}.bar .d{background:var(--del)}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{color:var(--mute);font-weight:500}
+tr.sel td{background:var(--panel2)}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--panel)}
+.split{display:grid;grid-template-columns:minmax(300px,1fr) minmax(320px,1.1fr);gap:1px;background:var(--line);flex:1;min-height:0}
+.split>section{background:var(--bg);overflow:auto;padding:16px 18px 30px;min-height:0}
+.editor{font-size:12px;line-height:1.6;min-height:230px;white-space:pre;tab-size:2}
+.checks{list-style:none;padding:0;margin:10px 0;display:flex;flex-direction:column;gap:3px;font-size:12px}
+.checks .ok{color:var(--run)}.checks .bad{color:var(--err)}
+.hrow{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);border-left:2px solid transparent}
+.hrow:hover{background:var(--panel)}.hrow.sel{background:var(--panel2);border-left-color:var(--c)}
+.hrow .t{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow small{display:block;color:var(--mute);font-size:11px}
+.prev{border:1px solid var(--line);background:var(--panel);border-top:2px solid var(--c);border-radius:3px;padding:6px 0}
+
+/* inspector */
+.ins{grid-area:ins;border-left:1px solid var(--line);background:var(--bg2);overflow:auto;padding:14px;min-height:0}
+.ihead{display:flex;gap:10px;align-items:center}
+.ins .h3{margin-top:18px;color:var(--mute);font-weight:500}
+.frow{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0}
+.frow span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl{list-style:none;padding:0;font-size:11.5px;border-left:1px solid var(--line2);margin-left:4px}
+.tl li{padding:0 0 8px 12px;position:relative;color:var(--dim)}
+.tl li::before{content:"";position:absolute;left:-3px;top:6px;width:5px;height:5px;border-radius:50%;background:var(--line2)}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
+
+/* status bar */
+.sbar{grid-area:sbar;display:flex;gap:16px;align-items:center;padding:0 12px;border-top:1px solid var(--line);background:var(--bg2);font-size:11px;color:var(--dim);overflow:hidden;white-space:nowrap}
+.sbar .grow{flex:1;color:var(--mute);overflow:hidden;text-overflow:ellipsis}
+.sbar .c{display:inline-flex;gap:6px;align-items:center}
+
+/* overlays */
+.scrim{position:fixed;inset:0;background:rgba(2,8,9,.62);display:none;place-items:start center;padding-top:11vh;z-index:50}
+.scrim.on{display:grid}
+.modal{width:min(680px,94vw);max-height:78vh;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:5px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+.mh{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.mb{padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+.mf{display:flex;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.lbl{display:block;color:var(--dim);font-size:11.5px;margin-bottom:5px}
+.agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.agc{position:relative;display:block}
+.agc input{position:absolute;opacity:0}
+.agcb{display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line2);border-radius:3px}
+.agc input:checked+.agcb{border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,transparent)}
+.agc input:focus-visible+.agcb{outline:2px solid var(--accent)}
+.agc.dis{opacity:.4}
+.chk{display:flex;gap:8px;align-items:flex-start}
+.chk input{margin-top:4px;accent-color:var(--accent)}
+.pal input{width:100%;background:none;border:0;border-bottom:1px solid var(--line);padding:14px 16px;outline:0;font-size:14px}
+.pal ul{list-style:none;padding:6px;max-height:50vh;overflow:auto}
+.pal li{display:flex;justify-content:space-between;gap:12px;padding:7px 10px;border-radius:3px;cursor:pointer}
+.pal li.on{background:var(--panel2);box-shadow:inset 2px 0 0 var(--accent)}
+.pal .g{color:var(--mute);font-size:11px;padding:8px 10px 2px;cursor:default}
+.pal .h{color:var(--mute);font-size:11.5px}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px}
+.keys div{display:flex;justify-content:space-between;gap:10px}
+.drop{position:fixed;right:12px;top:48px;width:340px;background:var(--panel);border:1px solid var(--line2);border-radius:4px;z-index:40;display:none;max-height:60vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.4)}
+.drop.on{display:block}
+.drop .dh2{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.nrow{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-bottom:1px solid var(--line);width:100%;text-align:left}
+.nrow.unread{background:var(--panel2)}
+.nrow small{display:block;color:var(--mute)}
+.toasts{position:fixed;right:14px;bottom:40px;display:flex;flex-direction:column;gap:8px;z-index:60}
+.toast{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid var(--line2);border-left:3px solid var(--sc,var(--accent));background:var(--panel);border-radius:3px;max-width:340px;box-shadow:0 8px 24px rgba(0,0,0,.35);animation:tin .18s ease-out}
+.toast .dot{margin-top:6px}
+.toast b{display:block;font-weight:600}
+.toast span{color:var(--dim);font-size:12px}
+
+@keyframes blink{50%{opacity:0}}
+@keyframes pulse{50%{opacity:.35}}
+@keyframes tin{from{transform:translateY(6px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+@media (max-width:1180px){.tag,.cmdk .kb{display:none}.cmdk{min-width:0}}
+@media (max-width:900px){
+  .top{overflow:hidden;gap:4px}
+  .sample,#insBtn{display:none}
+  .cmdk{min-width:0;padding:5px 7px;flex:none}
+  .app,.app.noins{grid-template-columns:1fr;grid-template-areas:"top" "main" "sbar"}
+  .menu-only{display:inline-flex}
+  .side{position:fixed;left:0;top:46px;bottom:26px;width:262px;transform:translateX(-100%);z-index:30;transition:transform .15s}
+  .app.sideopen .side{transform:none}
+  .ins{display:none!important}
+  .tabs{margin-left:0}.tab kbd,.tab span.tx,.cmdk .grow,.brand .tag,#layoutSw{display:none}
+  .grid.l2,.grid.l4,.grid.lw{grid-template:none;grid-template-columns:1fr;grid-auto-rows:minmax(380px,1fr);overflow:auto}
+  .grid.lw .pane:first-child{grid-row:auto}
+  .split{grid-template-columns:1fr;overflow:auto}
+  .sbar .grow{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <button class="ib menu-only" data-act="toggle-side" aria-label="Toggle project list" data-ic="menu"></button>
+    <div class="brand"><span class="logo">UCAL</span><span class="cursor" aria-hidden="true"></span><span class="tag">Universal CLI Agent Launcher</span></div>
+    <nav class="tabs" aria-label="Views">
+      <button class="tab on" data-act="view" data-view="sessions"><span data-ic="grid"></span><span class="tx">Sessions</span><kbd>g s</kbd></button>
+      <button class="tab" data-act="view" data-view="compare"><span data-ic="compare"></span><span class="tx">Compare</span><kbd>g c</kbd></button>
+      <button class="tab" data-act="view" data-view="agents"><span data-ic="code"></span><span class="tx">Agents</span><kbd>g a</kbd></button>
+      <button class="tab" data-act="view" data-view="history"><span data-ic="history"></span><span class="tx">History</span><kbd>g h</kbd></button>
+    </nav>
+    <div class="spacer"></div>
+    <span class="sample" title="All sessions, output and numbers in this prototype are simulated">sample data</span>
+    <button class="cmdk" data-act="palette"><span data-ic="search"></span><span class="grow">Launch or switch</span><kbd class="kb" data-k="K"></kbd></button>
+    <div class="seg" id="layoutSw" role="group" aria-label="Pane layout">
+      <button data-act="layout" data-layout="1" aria-label="One pane" title="One pane" data-ic="l1"></button>
+      <button data-act="layout" data-layout="2" aria-label="Two columns" title="Two columns" data-ic="l2"></button>
+      <button data-act="layout" data-layout="w" aria-label="One large, two small" title="One large, two small" data-ic="lw"></button>
+      <button data-act="layout" data-layout="4" aria-label="Four panes" title="Four panes" data-ic="l4"></button>
+    </div>
+    <button class="ib" id="bcBtn" data-act="broadcast" title="Broadcast one prompt to several agents (Alt+B)" aria-label="Broadcast" data-ic="broadcast"></button>
+    <button class="ib on" id="insBtn" data-act="ins" title="Session details (i)" aria-label="Toggle session details" data-ic="panel"></button>
+    <button class="ib bell" data-act="bell" title="Notifications" aria-label="Notifications"><span data-ic="bell"></span><b id="bellN" hidden>0</b></button>
+    <button class="ib" data-act="theme" id="themeBtn" title="Switch theme" aria-label="Switch theme" data-ic="sun"></button>
+  </header>
+
+  <aside class="side" id="side" aria-label="Projects and agents"></aside>
+
+  <main class="main">
+    <section class="view on" id="v-sessions">
+      <div class="bcbar" id="bcBar"></div>
+      <div class="grid l4" id="grid"></div>
+    </section>
+    <section class="view" id="v-compare"></section>
+    <section class="view" id="v-agents"></section>
+    <section class="view" id="v-history"></section>
+  </main>
+
+  <aside class="ins" id="ins" aria-label="Session details"></aside>
+  <footer class="sbar" id="sbar"></footer>
+</div>
+
+<div class="drop" id="bellDrop" role="dialog" aria-label="Notifications"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<div class="scrim" id="palette" role="dialog" aria-modal="true" aria-label="Command palette"><div class="modal pal"><input id="palIn" placeholder="Type a command, agent or session…" autocomplete="off" aria-label="Command"><ul id="palList"></ul></div></div>
+<div class="scrim" id="newm" role="dialog" aria-modal="true" aria-label="New session"></div>
+<div class="scrim" id="keysm" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"></div>
+
+<script>
+(()=>{
+'use strict';
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reEsc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const MAC=/Mac|iPhone|iPad/.test(navigator.platform||'');
+const CMD=MAC?'⌘':'Ctrl+';
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const rnd=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+const pad=n=>String(n).padStart(2,'0');
+const dur=ms=>{const s=Math.max(0,Math.floor(ms/1000)),h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+':'+pad(m):pad(m))+':'+pad(s%60)};
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+
+/* ---------- icons ---------- */
+const ICONS={
+ plus:'<path d="M12 5v14M5 12h14"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
+ search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/>',
+ bell:'<path d="M6 16v-5a6 6 0 1112 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 004 0"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+ moon:'<path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z"/>',
+ max:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+ min:'<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+ stop:'<rect x="6" y="6" width="12" height="12" rx="1"/>',
+ restart:'<path d="M20 12a8 8 0 11-2.6-5.9M20 4v4h-4"/>',
+ broadcast:'<circle cx="12" cy="12" r="2"/><path d="M7.5 7.5a6.4 6.4 0 000 9M16.5 7.5a6.4 6.4 0 010 9M4.7 4.7a10.4 10.4 0 000 14.6M19.3 4.7a10.4 10.4 0 010 14.6"/>',
+ panel:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+ branch:'<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10v1a4 4 0 01-4 4H8"/>',
+ folder:'<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
+ send:'<path d="M4 12l16-8-6 16-3-7z"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+ download:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+ grid:'<rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>',
+ compare:'<path d="M8 4v16M16 4v16M4 8h8M12 16h8"/>',code:'<path d="M8 6l-5 6 5 6M16 6l5 6-5 6"/>',
+ history:'<path d="M4 12a8 8 0 108-8M4 4v5h5M12 8v5l3 2"/>',
+ l1:'<rect x="4" y="5" width="16" height="14" rx="1"/>',l2:'<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M12 5v14"/>',
+ l4:'<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M12 5v14M4 12h16"/>',lw:'<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M13 5v14M13 12h7"/>'
+};
+const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]||''}</svg>`;
+
+/* ---------- data ---------- */
+const AGENTS=[
+ {id:'claude',name:'Claude Code',cmd:'claude',color:'#e8825a',g:'C',state:'ok',ver:'1.0.42',path:'~/.local/bin/claude'},
+ {id:'codex',name:'Codex CLI',cmd:'codex',color:'#6fcf97',g:'X',state:'ok',ver:'0.9.3',path:'~/.npm-global/bin/codex'},
+ {id:'gemini',name:'Gemini CLI',cmd:'gemini',color:'#7aa2ff',g:'G',state:'ok',ver:'0.4.1',path:'~/.npm-global/bin/gemini'},
+ {id:'aider',name:'Aider',cmd:'aider',color:'#e6d36b',g:'A',state:'update',ver:'0.71.0',path:'~/.local/bin/aider'},
+ {id:'opencode',name:'OpenCode',cmd:'opencode',color:'#5ad1e6',g:'O',state:'ok',ver:'0.3.8',path:'~/.opencode/bin/opencode'},
+ {id:'goose',name:'Goose',cmd:'goose',color:'#c39bff',g:'S',state:'missing',ver:'',path:''}
+];
+const PROJECTS=[{id:'api-gateway'},{id:'mobile-app'},{id:'docs-site'}];
+const LBL={running:'running',waiting:'needs you',idle:'idle',error:'error'};
+const STATE_LBL={ok:'ready',update:'update available',missing:'not found'};
+const PROFILES=[{id:'default',keys:['ANTHROPIC_API_KEY','OPENAI_API_KEY']},{id:'work',keys:['OPENAI_API_KEY','GEMINI_API_KEY']},{id:'personal',keys:['ANTHROPIC_API_KEY']}];
+const FILES={
+ 'api-gateway':[{path:'src/routes/users.ts',line:48,test:'npm test -- users'},{path:'src/lib/cache.ts',line:12,test:'npm test -- cache'}],
+ 'mobile-app':[{path:'lib/ui/profile_page.dart',line:76,test:'flutter test'}],
+ 'docs-site':[{path:'content/guides/setup.md',line:9,test:'npm run lint'}]
+};
+const DIFFS=[
+ [[' ','  const opts = resolve(config);'],['-','  return fetchData(opts);'],['+','  return fetchData({ ...opts, retries: 2 });']],
+ [[' ','function load(id) {'],['-','  const hit = store.get(id);'],['+','  const hit = store.get(id) ?? await warm(id);'],[' ','  return hit;']],
+ [['-','  if (!ready) return;'],['+','  if (!ready) { queue.push(job); return; }']]
+];
+
+/* block constructors */
+const U=t=>({t:'user',text:t}),TH=t=>({t:'think',text:t}),TL=(name,arg,out)=>({t:'tool',name,arg,out}),
+ DF=(file,start,lines)=>({t:'diff',file,start,lines}),RN=(cmd,ok,out)=>({t:'run',cmd,ok,out}),
+ SY=t=>({t:'say',text:t}),AK=(t,o)=>Object.assign({t:'ask',text:t,ans:null},o||{}),ER=t=>({t:'err',text:t}),SS=t=>({t:'sys',text:t});
+
+/* ---------- state ---------- */
+const S={view:'sessions',layout:'4',slots:[null,null,null,null],focus:0,maxed:null,ins:true,bc:false,bcSel:new Set(),
+ cmp:new Set(['s1','s2','s3']),theme:'dark',sessions:[],notes:[],agSel:'claude',hq:'',hsel:null,sn:5,bid:100};
+const byId=id=>S.sessions.find(s=>s.id===id);
+const agentOf=s=>AGENTS.find(a=>a.id===s.agent)||AGENTS[0];
+const focusSession=()=>S.slots[S.focus]?byId(S.slots[S.focus]):null;
+const visIdx=()=>{if(S.maxed!=null&&S.slots[S.maxed])return[S.maxed];return Array.from({length:{'1':1,'2':2,'4':4,'w':3}[S.layout]},(_,i)=>i)};
+
+function seed(){
+ const t0=Date.now();
+ const add=(o,pre,script)=>{
+  const s=Object.assign({status:'running',blocks:[],script:script||[],cur:0,stoppedAt:null,profile:'default',events:[]},o);
+  pre.forEach((b,i)=>{b.at=s.started+4000+i*9000;b.id=++S.bid;s.blocks.push(b)});
+  s.events.push({at:s.started,text:'launched'});S.sessions.push(s);return s};
+ add({id:'s1',agent:'claude',project:'api-gateway',branch:'ucal/claude-rl1',wt:'.ucal/wt-s1',started:t0-312000},
+  [U('Add token-bucket rate limiting to all /v1/* routes. Keep limits configurable per API key.'),
+   TH('Needs a middleware keyed on API key, falling back to IP. Check how config is loaded first.'),
+   TL('read','src/middleware/index.ts','42 lines'),TL('read','src/config.ts','88 lines'),
+   SY('Plan: add src/middleware/rateLimit.ts (token bucket), wire it before auth, and expose RATE_LIMIT_* in config.')],
+  [TL('grep','"RateLimit"','0 matches, greenfield'),
+   DF('src/middleware/rateLimit.ts',1,[['+','export function rateLimit(opts: Limits): Middleware {'],['+','  const buckets = new Map<string, Bucket>();'],['+','  return async (req, res, next) => {'],['+','    const key = req.apiKey ?? req.ip;'],['+','    if (!take(buckets, key, opts)) return res.status(429).json({ error: "rate_limited" });'],['+','    next();'],['+','  };'],['+','}']]),
+   DF('src/config.ts',31,[[' ','  port: env.PORT ?? 8080,'],['+','  rateLimit: { capacity: num(env.RATE_CAP, 60), refillPerSec: num(env.RATE_REFILL, 1) },'],[' ','  logLevel: env.LOG_LEVEL ?? "info",']]),
+   RN('npm test -- rateLimit',true,['PASS  src/middleware/rateLimit.test.ts','  ✓ allows bursts up to capacity (4 ms)','  ✓ refills over time (11 ms)','  ✓ returns 429 when empty (2 ms)','Tests: 3 passed, 3 total']),
+   AK('Run the integration suite against the staging Redis? It writes about 200 keys under ucal:test:*.',{onYes:[RN('npm run test:integration',true,['PASS  test/rate-limit.int.test.ts','Tests: 6 passed, 6 total'])]}),
+   SY('Rate limiting is in place behind RATE_LIMIT_* settings. 429 responses carry a Retry-After header.')]);
+ add({id:'s2',agent:'codex',project:'api-gateway',branch:'ucal/codex-rl2',wt:'.ucal/wt-s2',started:t0-205000},
+  [U('Same task: rate limit /v1/*. Try a sliding-window approach instead.'),TH('A sliding-window log is simpler to reason about. Use a queue of timestamps per key.')],
+  [TL('read','src/middleware/index.ts','42 lines'),
+   DF('src/limiter/window.ts',1,[['+','export function windowLimiter(max: number, windowMs: number) {'],['+','  const hits = new Map<string, number[]>();'],['+','  return (key: string, now = Date.now()) => {'],['+','    const q = hits.get(key) ?? [];'],['+','    while (q[0] < now - windowMs) q.shift();'],['+','    if (q.length >= max) return false;'],['+','    q.push(now); hits.set(key, q); return true;'],['+','  };'],['+','}']]),
+   RN('npm test -- window',false,['FAIL  src/limiter/window.test.ts','  ✕ expires old hits (14 ms)','    Expected: 2','    Received: 3','Tests: 1 failed, 2 passed, 3 total']),
+   TH('Off by one: a hit exactly windowMs old should expire.'),
+   DF('src/limiter/window.ts',18,[['-','    while (q[0] < now - windowMs) q.shift();'],['+','    while (q.length && q[0] <= now - windowMs) q.shift();']]),
+   RN('npm test -- window',true,['PASS  src/limiter/window.test.ts','Tests: 3 passed, 3 total']),
+   AK('Add a migration creating the api_key_limits table?',{onYes:[DF('db/migrations/0042_limits.sql',1,[['+','create table api_key_limits ('],['+','  api_key text primary key,'],['+','  max_hits int not null,'],['+','  window_ms int not null'],['+',');']])]}),
+   SY('Sliding window is done. Migration drafted at db/migrations/0042_limits.sql.')]);
+ add({id:'s3',agent:'gemini',project:'api-gateway',branch:'ucal/gemini-docs',wt:'.ucal/wt-s3',started:t0-1500000,status:'idle',stoppedAt:t0-1200000},
+  [U('Document the new rate-limit headers in the OpenAPI spec.'),TL('read','openapi.yaml','612 lines'),
+   DF('openapi.yaml',204,[[' ','      responses:'],['+','        "429":'],['+','          description: Too many requests'],['+','          headers:'],['+','            Retry-After: { schema: { type: integer } }']]),
+   SY('Added X-RateLimit-Limit, X-RateLimit-Remaining and Retry-After to the 2xx and 429 responses. The spec validates.')]);
+ add({id:'s4',agent:'aider',project:'mobile-app',branch:'ucal/aider-resume',wt:'.ucal/wt-s4',started:t0-640000,status:'waiting'},
+  [U('The app crashes when resuming from background on Android 14.'),TH('Likely the stream subscription is cancelled twice in didChangeAppLifecycleState.'),
+   TL('read','lib/session/session_controller.dart','133 lines'),
+   DF('lib/session/session_controller.dart',57,[['-','    _sub.cancel();'],['+','    await _sub?.cancel();'],['+','    _sub = null;']]),
+   AK('Apply the change and run flutter test?',{onYes:[RN('flutter test',true,['00:07 +14: All tests passed!']),SY('Fixed the double cancel on resume and added a regression test in test/session_controller_test.dart.')]})]);
+ add({id:'s5',agent:'opencode',project:'docs-site',branch:'ucal/opencode-upgrade',wt:'.ucal/wt-s5',started:t0-980000,status:'error',stoppedAt:t0-760000},
+  [U('Upgrade the static site generator to the latest major version.'),TL('read','package.json','37 lines'),
+   DF('package.json',12,[['-','    "generator": "^3.4.0",'],['+','    "generator": "^4.0.0",']]),
+   RN('npm run build',false,['> docs-site@0.9.0 build','Error: Plugin "toc" requires generator ^3','    at loadPlugin (node_modules/generator/lib/plugins.js:88:11)','Build failed with 1 error']),
+   ER('The build failed after the upgrade: the toc plugin does not support v4 yet. Session stopped.')]);
+ S.sessions[0].events.push({at:t0-120000,text:'needs your approval'});
+ S.sessions[2].events.push({at:t0-1200000,text:'finished'});
+ S.sessions[3].events.push({at:t0-300000,text:'needs your approval'});
+ S.sessions[4].events.push({at:t0-760000,text:'stopped on error'});
+ S.slots=['s1','s2','s4','s5'];
+}
+const ARCH=[
+ {id:'h1',agent:'claude',project:'api-gateway',when:'Yesterday, 16:42',blocks:[U('Why do we see intermittent 502s from the auth proxy?'),TL('grep','"upstream timed out"','14 matches'),TL('read','deploy/nginx.conf','96 lines'),DF('deploy/nginx.conf',31,[['-','  proxy_read_timeout 5s;'],['+','  proxy_read_timeout 30s;']]),SY('The proxy timeout was shorter than the slowest token refresh. Raised it to 30s and added an alert at 10s.')]},
+ {id:'h2',agent:'gemini',project:'docs-site',when:'Yesterday, 11:05',blocks:[U('Rewrite the setup guide for Windows users.'),TL('read','content/guides/setup.md','120 lines'),DF('content/guides/setup.md',14,[['-','Run the install script in your terminal.'],['+','Open PowerShell and run the install script. If you see an execution policy error, see the note below.']]),SY('Rewrote steps 1 to 4 and added a PowerShell troubleshooting note.')]},
+ {id:'h3',agent:'codex',project:'mobile-app',when:'Monday, 09:30',blocks:[U('Add pull-to-refresh to the orders list.'),TL('read','lib/orders/orders_page.dart','210 lines'),DF('lib/orders/orders_page.dart',88,[['+','      onRefresh: () => ref.read(ordersProvider.notifier).reload(),']]),RN('flutter test',true,['00:09 +22: All tests passed!']),SY('Pull-to-refresh reloads the list and keeps the scroll position.')]},
+ {id:'h4',agent:'aider',project:'api-gateway',when:'Sunday, 20:14',blocks:[U('Rename the config key logLevel to log_level everywhere.'),TL('grep','"logLevel"','9 matches in 6 files'),SY('Renamed it in 6 files and added a deprecation warning for the old key.')]},
+ {id:'h5',agent:'opencode',project:'docs-site',when:'Friday, 14:50',blocks:[U('Find and fix broken internal links.'),RN('npm run lint:links',false,['3 broken links','  /guides/setup#windows','  /api/limits','  /faq#billing']),SY('Fixed all three. lint:links passes now.')]}
+];
+ARCH.forEach(h=>{h.started=0;h.blocks.forEach((b,i)=>{b.at=4000+i*8000})});
+
+/* ---------- block rendering ---------- */
+function blockHTML(b,s){
+ const rel='+'+dur(b.at-s.started);let g='',c='';
+ switch(b.t){
+  case 'user':g='›';c=`<span class="who">you</span> ${esc(b.text)}`;break;
+  case 'think':g='∴';c=esc(b.text);break;
+  case 'tool':g='▸';c=`<span class="chip">${esc(b.name)}</span><span>${esc(b.arg)}</span>${b.out?`<span class="out">${esc(b.out)}</span>`:''}`;break;
+  case 'say':g='◆';c=esc(b.text);break;
+  case 'sys':g='·';c=esc(b.text);break;
+  case 'err':g='✕';c=esc(b.text);break;
+  case 'diff':{
+   const ad=b.lines.filter(l=>l[0]==='+').length,dd=b.lines.filter(l=>l[0]==='-').length;let n=b.start;
+   const rows=b.lines.map(l=>{const k=l[0]==='+'?'add':l[0]==='-'?'del':'';const ln=l[0]==='-'?'':n++;return `<div class="dl ${k}"><span class="ln">${ln}</span><span class="sg">${l[0]===' '?'':l[0]}</span><code>${esc(l[1])}</code></div>`}).join('');
+   g='±';c=`<div class="diff"><div class="dh"><span>${esc(b.file)}</span><span><span class="a">+${ad}</span> <span class="d">−${dd}</span></span></div>${rows}</div>`;break}
+  case 'run':g='▣';c=`<div class="run"><div class="rh"><span>${esc(b.cmd)}</span><span class="badge ${b.ok?'ok':'bad'}">${b.ok?'exit 0':'exit 1'}</span></div><pre>${esc(b.out.join('\n'))}</pre></div>`;break;
+  case 'ask':
+   g='?';
+   if(b.ans){const l={approve:'Approved',deny:'Denied',reply:'Replied instead'}[b.ans];c=`<div class="ask done">${l}: ${esc(b.text)}</div>`}
+   else c=`<div class="ask"><div class="aq">Needs you: ${esc(b.text)}</div><div class="ab"><button class="btn primary" data-act="ask" data-sid="${s.id}" data-bid="${b.id}" data-ans="approve">Approve</button><button class="btn" data-act="ask" data-sid="${s.id}" data-bid="${b.id}" data-ans="deny">Deny</button></div></div>`;
+   break;
+ }
+ return `<div class="blk ${b.t}"><span class="ts">${rel}</span><span class="gl">${g}</span><div class="bc">${c}</div></div>`;
+}
+function headInner(s){
+ const a=agentOf(s),live=s.status==='running'||s.status==='waiting';
+ return `<span class="glyph" style="--c:${a.color}">${a.g}</span>
+ <div class="ht"><b>${esc(a.name)}</b><span class="meta"><span>${esc(s.project)}</span><span class="br">${ic('branch')}${esc(s.branch)}</span></span></div>
+ <span class="stat s-${s.status}"><i class="dot"></i>${LBL[s.status]} <span class="el" data-sid="${s.id}">${dur((s.stoppedAt||Date.now())-s.started)}</span></span>
+ <div class="acts">
+  <button class="ib" data-act="max" title="${S.maxed!=null?'Restore layout':'Maximize pane'}" aria-label="Maximize pane">${ic(S.maxed!=null?'min':'max')}</button>
+  <button class="ib" data-act="${live?'stop':'restart'}" data-sid="${s.id}" title="${live?'Stop':'Restart'}" aria-label="${live?'Stop session':'Restart session'}">${ic(live?'stop':'restart')}</button>
+  <button class="ib" data-act="close-slot" title="Remove from layout (session keeps running)" aria-label="Remove from layout">${ic('x')}</button>
+ </div>`;
+}
+function paneHTML(i){
+ const s=S.slots[i]?byId(S.slots[i]):null;
+ if(!s)return `<section class="pane empty" data-slot="${i}"><div class="emp"><div class="big">Pane ${i+1} is empty</div><button class="btn primary" data-act="new">${ic('plus')} New session <kbd>Alt+N</kbd></button><button class="btn ghost" data-act="palette">Open an existing session</button></div></section>`;
+ const a=agentOf(s);
+ return `<section class="pane${S.focus===i?' focus':''}" data-slot="${i}" data-sid="${s.id}" style="--c:${a.color}">
+  <header class="ph">${headInner(s)}</header>
+  <div class="pb">${s.blocks.map(b=>blockHTML(b,s)).join('')}</div>
+  <form class="pf" data-form="send"><span class="sig">›</span><input name="m" placeholder="Message ${esc(a.name)}…" autocomplete="off" aria-label="Message ${esc(a.name)}"><button class="ib" type="submit" aria-label="Send">${ic('send')}</button></form>
+ </section>`;
+}
+
+/* ---------- renderers ---------- */
+function renderGrid(){
+ const g=$('#grid');
+ const idxs=visIdx();
+ g.className='grid l'+(S.maxed!=null&&S.slots[S.maxed]?'1':S.layout);
+ g.innerHTML=idxs.map(paneHTML).join('');
+ $$('.pb',g).forEach(p=>p.scrollTop=p.scrollHeight);
+ $$('#layoutSw button').forEach(b=>b.classList.toggle('on',b.dataset.layout===S.layout));
+}
+function renderSide(){
+ let h=`<div class="sh"><span>Projects</span><button class="ib" data-act="new" title="New session (Alt+N)" aria-label="New session">${ic('plus')}</button></div>`;
+ const vis=visIdx().map(i=>S.slots[i]);
+ PROJECTS.forEach(p=>{
+  const ss=S.sessions.filter(s=>s.project===p.id);
+  h+=`<div class="proj">${ic('folder')}<span style="flex:1">${p.id}</span><span class="mute">${ss.length}</span></div>`;
+  ss.forEach(s=>{const a=agentOf(s);
+   h+=`<button class="srow s-${s.status}${vis.includes(s.id)?' vis':''}${S.slots[S.focus]===s.id?' focus':''}" style="--c:${a.color}" data-act="open" data-sid="${s.id}" title="${LBL[s.status]}"><span class="glyph">${a.g}</span><span class="nm">${esc(a.name)}<small>${esc(s.branch)}</small></span><i class="dot"></i></button>`});
+ });
+ h+=`<div class="sh"><span>Agents</span><button class="ib" data-act="view" data-view="agents" title="Open registry" aria-label="Open agent registry">${ic('code')}</button></div>`;
+ AGENTS.forEach(a=>{
+  h+=`<button class="arow${a.state==='missing'?' missing':''}" style="--c:${a.color}" data-act="quick" data-agent="${a.id}" ${a.state==='missing'?'title="Not installed"':'title="Launch in a new session"'}><span class="glyph">${a.g}</span><span class="nm">${esc(a.name)}<small>${a.state==='ok'?'v'+esc(a.ver):STATE_LBL[a.state]}</small></span></button>`});
+ h+=`<div class="sfoot">Runs on this machine. No cloud service, no account. Layout is saved automatically.</div>`;
+ $('#side').innerHTML=h;
+}
+function stats(s){
+ const files={};let add=0,del=0,tests=null,tools=0;
+ s.blocks.forEach(b=>{
+  if(b.t==='diff'){const f=files[b.file]||(files[b.file]={a:0,d:0});b.lines.forEach(l=>{if(l[0]==='+'){f.a++;add++}else if(l[0]==='-'){f.d++;del++}})}
+  if(b.t==='run'&&/test/.test(b.cmd))tests=b.ok;
+  if(b.t==='tool')tools++;
+ });
+ return{files,add,del,tests,tools};
+}
+function renderIns(){
+ const el=$('#ins'),s=focusSession();
+ if(!s){el.innerHTML='<p class="dim">Select a session to see its details here.</p>';return}
+ const a=agentOf(s),st=stats(s),files=Object.entries(st.files);
+ el.innerHTML=`<div class="ihead"><span class="glyph" style="--c:${a.color}">${a.g}</span><div><b>${esc(a.name)}</b><div class="dim">${esc(s.project)}</div></div></div>
+ <div class="h3">Session</div>
+ <dl class="kv"><dt>Status</dt><dd class="s-${s.status}"><i class="dot"></i> ${LBL[s.status]}</dd><dt>Branch</dt><dd>${esc(s.branch)}</dd><dt>Worktree</dt><dd>${esc(s.wt||'in place')}</dd><dt>Profile</dt><dd>${esc(s.profile)}</dd><dt>Process</dt><dd>pid ${4000+parseInt(s.id.slice(1),10)*137}</dd><dt>Uptime</dt><dd>${dur((s.stoppedAt||Date.now())-s.started)}</dd></dl>
+ <div class="h3">Files changed (${files.length})</div>
+ ${files.length?files.map(([f,n])=>`<div class="frow"><span title="${esc(f)}">${esc(f)}</span><span><span style="color:var(--add)">+${n.a}</span> <span style="color:var(--del)">−${n.d}</span></span></div>`).join(''):'<p class="mute">Nothing yet.</p>'}
+ <div class="h3">Activity</div>
+ <dl class="kv"><dt>Tool calls</dt><dd>${st.tools}</dd><dt>Tests</dt><dd>${st.tests==null?'not run':st.tests?'passing':'failing'}</dd><dt>Steps</dt><dd>${s.blocks.length}</dd></dl>
+ <div class="h3">Timeline</div>
+ <ul class="tl">${s.events.slice(-6).reverse().map(e=>`<li>${new Date(e.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}  ${esc(e.text)}</li>`).join('')}</ul>
+ <div class="btns"><button class="btn" data-act="export" data-sid="${s.id}">${ic('download')} Export</button><button class="btn" data-act="merge" data-sid="${s.id}">${ic('branch')} Merge worktree</button></div>`;
+}
+function renderBar(){
+ const c=k=>S.sessions.filter(s=>s.status===k).length;
+ $('#sbar').innerHTML=['running','waiting','idle','error'].map(k=>`<span class="c s-${k}"><i class="dot"></i>${c(k)} ${LBL[k]}</span>`).join('')+
+  `<span class="grow">${CMD}K palette · Alt+N new · Alt+B broadcast · g then s, c, a, h to switch view · ? for all shortcuts</span><span>${S.sessions.length} sessions · layout saved</span>`;
+}
+function renderBC(){
+ const bar=$('#bcBar');bar.classList.toggle('on',S.bc);$('#bcBtn').classList.toggle('on',S.bc);
+ if(!S.bc)return;
+ const old=$('input[name=m]',bar);const v=old?old.value:'';
+ const vis=visIdx().map(i=>S.slots[i]).filter(Boolean).map(byId);
+ const n=vis.filter(s=>S.bcSel.has(s.id)).length;
+ bar.innerHTML=`<b>Broadcast</b><div class="chips">${vis.map(s=>`<button class="chipsel${S.bcSel.has(s.id)?' on':''}" style="--c:${agentOf(s).color}" data-act="bc-toggle" data-sid="${s.id}" aria-pressed="${S.bcSel.has(s.id)}"><span class="glyph">${agentOf(s).g}</span>${esc(agentOf(s).name)}</button>`).join('')}</div>
+ <form data-form="bc"><input class="field" name="m" placeholder="One prompt, sent to every selected agent" autocomplete="off" aria-label="Broadcast prompt"><button class="btn primary" type="submit" ${n?'':'disabled'}>Send to ${n}</button></form>
+ <button class="btn ghost" data-act="go-compare">Compare results</button><button class="ib" data-act="broadcast" aria-label="Close broadcast">${ic('x')}</button>`;
+ $('input[name=m]',bar).value=v;
+}
+function renderCmp(){
+ const el=$('#v-compare');
+ const sel=S.sessions.filter(s=>S.cmp.has(s.id));
+ const data=sel.map(s=>({s,st:stats(s)}));
+ const passing=data.filter(d=>d.st.tests===true&&d.st.add+d.st.del>0);
+ const best=passing.length?passing.reduce((m,d)=>d.st.add+d.st.del<m.st.add+m.st.del?d:m):null;
+ const maxChange=Math.max(1,...data.map(d=>d.st.add+d.st.del));
+ const files=[...new Set(data.flatMap(d=>Object.keys(d.st.files)))];
+ el.innerHTML=`<div class="page">
+ <div class="phead"><div><h1>Compare results</h1><p class="dim">Same task, different agents. Pick the branch you want to keep.</p></div><button class="btn" data-act="broadcast">${ic('broadcast')} Send another prompt to all</button></div>
+ <div class="chips" style="margin-bottom:14px">${S.sessions.map(s=>`<button class="chipsel${S.cmp.has(s.id)?' on':''}" style="--c:${agentOf(s).color}" data-act="cmp-toggle" data-sid="${s.id}" aria-pressed="${S.cmp.has(s.id)}"><span class="glyph">${agentOf(s).g}</span>${esc(agentOf(s).name)} <span class="mute">${esc(s.project)}</span></button>`).join('')}</div>
+ ${sel.length?`<div class="cards">${data.map(({s,st})=>{const a=agentOf(s),tot=st.add+st.del,last=[...s.blocks].reverse().find(b=>b.t==='say');
+  return `<article class="card s-${s.status}${best&&best.s===s?' best':''}" style="--c:${a.color}">
+   <div style="display:flex;gap:10px;align-items:center"><span class="glyph">${a.g}</span><div style="flex:1;min-width:0"><b>${esc(a.name)}</b><div class="dim" style="font-size:11px;overflow:hidden;text-overflow:ellipsis">${esc(s.branch)}</div></div><span class="stat"><i class="dot"></i>${LBL[s.status]}</span></div>
+   ${best&&best.s===s?'<span class="badge ok" style="align-self:flex-start">Smallest passing diff</span>':''}
+   <dl class="kv"><dt>Time</dt><dd>${dur((s.stoppedAt||Date.now())-s.started)}</dd><dt>Tool calls</dt><dd>${st.tools}</dd><dt>Tests</dt><dd>${st.tests==null?'not run':st.tests?'<span style="color:var(--run)">passing</span>':'<span style="color:var(--err)">failing</span>'}</dd><dt>Files</dt><dd>${Object.keys(st.files).length}</dd><dt>Lines</dt><dd><span style="color:var(--add)">+${st.add}</span> <span style="color:var(--del)">−${st.del}</span></dd></dl>
+   <div class="bar" role="img" aria-label="${st.add} lines added, ${st.del} removed"><i class="a" style="width:${st.add/maxChange*100}%"></i><i class="d" style="width:${st.del/maxChange*100}%"></i></div>
+   <p class="dim" style="font-size:12px;min-height:3.6em">${last?esc(last.text):'No summary yet.'}</p>
+   <div class="cbtns"><button class="btn" data-act="open" data-sid="${s.id}">Open pane</button><button class="btn primary" data-act="adopt" data-sid="${s.id}" ${tot?'':'disabled'}>Adopt this branch</button></div>
+  </article>`}).join('')}</div>
+ <h2>Files touched</h2>
+ ${files.length?`<table><thead><tr><th>File</th>${data.map(d=>`<th>${esc(agentOf(d.s).name)}</th>`).join('')}</tr></thead><tbody>${files.map(f=>`<tr><td>${esc(f)}</td>${data.map(d=>{const n=d.st.files[f];return `<td>${n?`<span style="color:var(--add)">+${n.a}</span> <span style="color:var(--del)">−${n.d}</span>`:'<span class="mute">not touched</span>'}</td>`}).join('')}</tr>`).join('')}</tbody></table>`:'<p class="mute">No file changes yet.</p>'}`
+ :'<p class="dim">Choose two or more sessions above to compare them.</p>'}
+ </div>`;
+}
+function agToml(a){
+ if(!a.toml)a.toml=`[agent.${a.id}]\nname = "${a.name}"\ncommand = "${a.cmd}"\nargs = []\nversion_check = "${a.cmd} --version"\nprofile = "default"\nworktree = true\n\n[status]\nidle_after = "4s"\nwaiting_patterns = ["(y/n)", "Approve?"]\n`;
+ return a.toml;
+}
+function renderAgents(){
+ const a=AGENTS.find(x=>x.id===S.agSel)||AGENTS[0];
+ $('#v-agents').innerHTML=`<div class="split"><section>
+  <div class="phead"><div><h1>Agent registry</h1><p class="dim">Every agent is one config entry. Add a new one without writing code.</p></div><button class="btn" data-act="ag-add">${ic('plus')} Add agent</button></div>
+  <table><thead><tr><th>Agent</th><th>Command</th><th>Version</th><th>Status</th></tr></thead><tbody>
+  ${AGENTS.map(x=>`<tr class="click${x.id===a.id?' sel':''}" data-act="ag-sel" data-agent="${x.id}" tabindex="0"><td><span style="display:inline-flex;gap:8px;align-items:center"><span class="glyph" style="--c:${x.color}">${x.g}</span>${esc(x.name)}</span></td><td>${esc(x.cmd)}</td><td>${x.ver?esc(x.ver):'<span class="mute">none</span>'}</td><td><span class="badge ${x.state==='ok'?'ok':x.state==='update'?'note':'bad'}">${STATE_LBL[x.state]}</span></td></tr>`).join('')}
+  </tbody></table>
+  <h2>Profiles</h2>
+  <table><thead><tr><th>Profile</th><th>Environment keys</th><th>Stored in</th></tr></thead><tbody>${PROFILES.map(p=>`<tr><td>${p.id}</td><td>${p.keys.join(', ')}</td><td>OS keychain</td></tr>`).join('')}</tbody></table>
+  <p class="mute" style="margin-top:8px;font-size:11.5px">Key values never appear in config files, transcripts or logs.</p>
+ </section><section>
+  <div class="phead"><div><h1>${esc(a.name)}</h1><p class="dim">${a.path?esc(a.path):'Not found on this machine'}</p></div><span class="badge ${a.state==='ok'?'ok':a.state==='update'?'note':'bad'}">${STATE_LBL[a.state]}</span></div>
+  <label class="lbl" for="agEd">Adapter config</label>
+  <textarea class="field editor" id="agEd" spellcheck="false">${esc(agToml(a))}</textarea>
+  <div class="btns" style="margin-top:10px"><button class="btn" data-act="ag-validate">Validate</button><button class="btn primary" data-act="ag-test">Test launch</button>${a.state==='missing'?'<button class="btn ghost" data-act="ag-install">Show install steps</button>':''}${a.state==='update'?'<button class="btn ghost" data-act="ag-update">Update agent</button>':''}</div>
+  <ul class="checks" id="agOut" aria-live="polite"></ul>
+ </section></div>`;
+}
+function tomlCheck(text){
+ const kv={};text.split('\n').forEach(l=>{const m=l.match(/^\s*([a-z_]+)\s*=\s*(.+?)\s*$/);if(m&&!kv[m[1]])kv[m[1]]=m[2]});
+ const out=[];
+ ['name','command'].forEach(k=>out.push(kv[k]?{ok:1,t:`${k} is set (${kv[k]})`}:{ok:0,t:`${k} is required`}));
+ out.push(!kv.args||/^\[.*\]$/.test(kv.args)?{ok:1,t:'args is a list'}:{ok:0,t:'args must be a list, for example ["--flag"]'});
+ out.push(kv.version_check?{ok:1,t:'version_check will be used for the health check'}:{ok:0,t:'version_check is missing, so UCAL cannot show a version'});
+ return out;
+}
+function setOut(list){$('#agOut').innerHTML=list.map(i=>`<li class="${i.ok?'ok':'bad'}">${i.ok?'✓':'✕'} ${esc(i.t)}</li>`).join('')}
+function sText(blocks){return blocks.map(b=>[b.text,b.name,b.arg,b.file,b.cmd,(b.out&&b.out.join?b.out.join(' '):b.out),b.lines?b.lines.map(l=>l[1]).join(' '):''].filter(Boolean).join(' ')).join(' ')}
+function histItems(){
+ const live=S.sessions.map(s=>({key:'live:'+s.id,agent:s.agent,project:s.project,when:s.status==='running'||s.status==='waiting'?'Now':'Today',blocks:s.blocks,started:s.started,live:s.id}));
+ const arch=ARCH.map(h=>({key:h.id,agent:h.agent,project:h.project,when:h.when,blocks:h.blocks,started:0}));
+ return [...live,...arch].map(i=>Object.assign(i,{title:(i.blocks.find(b=>b.t==='user')||{text:'Session'}).text,text:sText(i.blocks)}));
+}
+function renderHist(){
+ $('#v-history').innerHTML=`<div class="split"><section>
+  <div class="phead"><div><h1>History</h1><p class="dim">Search prompts, files and output across every session.</p></div></div>
+  <input class="field" id="hq" placeholder="Search, for example rate limit or flutter" value="${esc(S.hq)}" aria-label="Search history" autocomplete="off">
+  <div id="hlist" style="margin-top:10px"></div></section><section id="hprev"></section></div>`;
+ fillHist();
+}
+function hl(t){const q=S.hq.trim();if(!q)return esc(t);return esc(t).replace(new RegExp('('+reEsc(esc(q))+')','ig'),'<mark>$1</mark>')}
+function fillHist(){
+ const q=S.hq.trim().toLowerCase();
+ const items=histItems().filter(i=>!q||i.text.toLowerCase().includes(q)||i.title.toLowerCase().includes(q));
+ if(!items.some(i=>i.key===S.hsel))S.hsel=items[0]?items[0].key:null;
+ $('#hlist').innerHTML=items.length?items.map(i=>{const a=AGENTS.find(x=>x.id===i.agent)||AGENTS[0];
+  let snip='';if(q){const at=i.text.toLowerCase().indexOf(q);if(at>-1)snip=(at>30?'…':'')+i.text.slice(Math.max(0,at-30),at+70)+'…'}
+  return `<button class="hrow${i.key===S.hsel?' sel':''}" style="--c:${a.color}" data-act="hist-sel" data-key="${i.key}"><span class="glyph">${a.g}</span><span style="min-width:0;flex:1"><span class="t" style="display:block">${hl(i.title)}</span><small>${esc(a.name)} in ${esc(i.project)}, ${esc(i.when)}</small>${snip?`<small>${hl(snip)}</small>`:''}</span></button>`}).join(''):'<p class="dim" style="padding:12px 0">No sessions match. Try a file name, a command or a word from the prompt.</p>';
+ const it=items.find(i=>i.key===S.hsel),pv=$('#hprev');
+ if(!it){pv.innerHTML='';return}
+ const a=AGENTS.find(x=>x.id===it.agent)||AGENTS[0];
+ pv.innerHTML=`<div class="phead"><div><h1>${esc(it.title.length>60?it.title.slice(0,57)+'…':it.title)}</h1><p class="dim">${esc(a.name)} in ${esc(it.project)}, ${esc(it.when)}</p></div><div class="btns" style="margin:0">${it.live?`<button class="btn" data-act="open" data-sid="${it.live}">Open pane</button>`:''}<button class="btn" data-act="hist-export" data-key="${it.key}">${ic('download')} Export</button></div></div>
+ <div class="prev" style="--c:${a.color}">${it.blocks.map(b=>blockHTML(b,{id:it.live||'x',started:it.started})).join('')}</div>`;
+}
+function renderBell(){
+ const un=S.notes.filter(n=>!n.read).length,b=$('#bellN');b.hidden=!un;b.textContent=un;
+ $('#bellDrop').innerHTML=`<div class="dh2"><b>Notifications</b><button class="btn ghost" data-act="read-all">Mark all read</button></div>`+
+  (S.notes.length?S.notes.slice().reverse().map(n=>`<button class="nrow s-${n.sk}${n.read?'':' unread'}" data-act="note" data-sid="${n.sid}"><i class="dot" style="margin-top:6px"></i><span><b>${esc(n.title)}</b><small>${esc(n.text)}</small></span></button>`).join(''):'<p class="dim" style="padding:14px">Nothing yet. You will see a note here when an agent needs you or finishes.</p>');
+}
+function render(){
+ renderSide();renderBar();renderIns();renderBell();
+ if(S.view==='sessions'){renderBC();renderGrid()}
+ else if(S.view==='compare')renderCmp();
+ else if(S.view==='agents')renderAgents();
+ else if(S.view==='history')renderHist();
+}
+function setView(v){
+ S.view=v;$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));
+ $$('.tab').forEach(t=>{const on=t.dataset.view===v;t.classList.toggle('on',on);t.setAttribute('aria-current',on?'page':'false')});
+ render();
+}
+function updateChrome(s){
+ $$(`.pane[data-sid="${s.id}"] .ph`).forEach(h=>h.innerHTML=headInner(s));
+ renderSide();renderBar();renderIns();
+ if(S.view==='compare')renderCmp();
+}
+
+/* ---------- session engine (simulated) ---------- */
+function pushBlock(s,b){
+ b.at=Date.now();b.id=++S.bid;s.blocks.push(b);
+ $$(`.pane[data-sid="${s.id}"] .pb`).forEach(pb=>{const near=pb.scrollHeight-pb.scrollTop-pb.clientHeight<90;pb.insertAdjacentHTML('beforeend',blockHTML(b,s));if(near)pb.scrollTop=pb.scrollHeight});
+ if(S.view==='compare')renderCmp();
+ renderIns();
+}
+function refreshBodies(s){$$(`.pane[data-sid="${s.id}"] .pb`).forEach(pb=>{pb.innerHTML=s.blocks.map(b=>blockHTML(b,s)).join('');pb.scrollTop=pb.scrollHeight})}
+function setStatus(s,st,note){
+ s.status=st;s.events.push({at:Date.now(),text:note||st});
+ s.stoppedAt=(st==='idle'||st==='error')?Date.now():null;
+ updateChrome(s);
+}
+function toast({title,text,sc,sid}){
+ const t=document.createElement('div');t.className='toast';t.style.setProperty('--sc',sc||'var(--accent)');
+ t.innerHTML=`<i class="dot" style="background:var(--sc)"></i><div><b>${esc(title)}</b><span>${esc(text||'')}</span></div>`;
+ if(sid){t.style.cursor='pointer';t.addEventListener('click',()=>{openSession(sid);t.remove()})}
+ const box=$('#toasts');box.appendChild(t);setTimeout(()=>t.remove(),6500);while(box.children.length>4)box.firstChild.remove();
+}
+function notify(s,kind,title,text){
+ const a=agentOf(s),sc={waiting:'var(--wait)',error:'var(--err)',idle:'var(--info)'}[kind]||'var(--accent)';
+ S.notes.push({sid:s.id,sk:kind,title:`${a.name} ${title}`,text:`${s.project}: ${text||''}`,read:false});
+ renderBell();toast({title:`${a.name} ${title}`,text:`${s.project}: ${text||''}`,sc,sid:s.id});
+}
+function gen(p,s){
+ const kw=(p.match(/[A-Za-z]{5,}/)||['module'])[0].toLowerCase(),f=pick(FILES[s.project]||FILES['api-gateway']);
+ return [TH(`Plan: ${p.length>70?p.slice(0,67)+'…':p} Find the relevant code first, then keep the diff small.`),
+  TL('grep','"'+kw+'"',rnd(2,9)+' matches'),TL('read',f.path,rnd(40,200)+' lines'),DF(f.path,f.line,pick(DIFFS)),
+  RN(f.test,true,['PASS  '+f.path,'  ✓ covers the new behaviour ('+rnd(2,12)+' ms)','Tests: '+rnd(6,14)+' passed']),
+  SY('Done. The change is small and covered by a test. Review the diff here or compare it with the other agents.')];
+}
+function lastSay(s){const b=[...s.blocks].reverse().find(x=>x.t==='say');return b?b.text:'finished'}
+function emit(s,b){
+ const c=Object.assign({},b);pushBlock(s,c);
+ if(c.t==='ask'){setStatus(s,'waiting','needs your approval');notify(s,'waiting','needs you',c.text)}
+ else if(c.t==='err'){setStatus(s,'error','stopped on error');notify(s,'error','stopped',c.text)}
+}
+function tick(){
+ S.sessions.forEach(s=>{
+  if(s.status!=='running')return;
+  if(s.cur>=s.script.length){setStatus(s,'idle','finished');notify(s,'idle','finished',lastSay(s));return}
+  if(Math.random()<.55)emit(s,s.script[s.cur++]);
+ });
+}
+function sendTo(s,text){
+ const open=[...s.blocks].reverse().find(b=>b.t==='ask'&&!b.ans);let changed=false;
+ if(open){open.ans='reply';changed=true}
+ pushBlock(s,U(text));if(changed)refreshBodies(s);
+ s.script=gen(text,s);s.cur=0;setStatus(s,'running','new instruction');
+}
+function answerAsk(sid,bid,ans){
+ const s=byId(sid);if(!s)return;const b=s.blocks.find(x=>String(x.id)===String(bid));if(!b||b.ans)return;
+ b.ans=ans;
+ const next=ans==='approve'?(b.onYes||[]):(b.onNo||[SY('Skipped. I will leave that step to you.')]);
+ s.script.splice(s.cur,0,...next);
+ refreshBodies(s);setStatus(s,'running',ans==='approve'?'you approved':'you denied');
+}
+function stopSession(s){s.script=[];s.cur=0;pushBlock(s,SS('Stopped by you. Send a message to continue.'));setStatus(s,'idle','stopped by you')}
+function restartSession(s){pushBlock(s,SS('Restarting the last step…'));s.script=gen('Retry the last step',s);s.cur=0;setStatus(s,'running','restarted')}
+function placeSession(sid){
+ S.maxed=null;const vis=visIdx();let i=S.slots.indexOf(sid);
+ if(i>-1&&vis.includes(i)){S.focus=i;return}
+ if(i>-1)S.slots[i]=null;
+ let t=vis.find(k=>!S.slots[k]);if(t==null)t=vis.includes(S.focus)?S.focus:vis[0];
+ S.slots[t]=sid;S.focus=t;
+}
+function openSession(sid){placeSession(sid);if(S.view!=='sessions')setView('sessions');else render();save()}
+function launch({agent,project,worktree,profile,prompt}){
+ const a=AGENTS.find(x=>x.id===agent),id='s'+(++S.sn),rid=Math.random().toString(36).slice(2,6);
+ const s={id,agent,project,branch:worktree?`ucal/${agent}-${rid}`:'main',wt:worktree?`.ucal/wt-${id}`:null,started:Date.now(),status:'idle',blocks:[],script:[],cur:0,stoppedAt:null,profile,events:[{at:Date.now(),text:'launched'}]};
+ S.sessions.push(s);
+ s.blocks.push(Object.assign(SS(`Started ${a.cmd} in ~/dev/${project} with profile ${profile}, ${worktree?'worktree '+s.wt:'working in place'}.`),{at:Date.now(),id:++S.bid}));
+ placeSession(id);
+ if(prompt){s.blocks.push(Object.assign(U(prompt),{at:Date.now()+500,id:++S.bid}));s.script=gen(prompt,s);s.status='running';s.stoppedAt=null}
+ else s.blocks.push(Object.assign(SS('Ready. Send a message below to start.'),{at:Date.now()+500,id:++S.bid}));
+ setView('sessions');save();
+ toast({title:`${a.name} launched`,text:`${project}${worktree?' in its own worktree':''}`,sc:'var(--run)',sid:id});
+}
+
+/* ---------- overlays ---------- */
+let lastFocus=null;
+function openScrim(id,focusSel){lastFocus=document.activeElement;$(id).classList.add('on');const f=focusSel&&$(focusSel,$(id));if(f)f.focus()}
+function closeScrims(){$$('.scrim.on').forEach(x=>x.classList.remove('on'));if(lastFocus&&lastFocus.focus)try{lastFocus.focus()}catch(e){}}
+let palIdx=0,palShown=[];
+function palItems(){
+ const fs=focusSession(),proj=fs?fs.project:PROJECTS[0].id,it=[];
+ AGENTS.filter(a=>a.state!=='missing').forEach(a=>it.push({g:'Launch',l:`Launch ${a.name} in ${proj}`,h:a.cmd,run:()=>launch({agent:a.id,project:proj,worktree:true,profile:'default',prompt:''})}));
+ it.push({g:'Launch',l:'New session with options…',h:'Alt+N',run:()=>openNew()});
+ S.sessions.forEach(s=>it.push({g:'Sessions',l:`${agentOf(s).name}, ${s.project}, ${s.branch}`,h:LBL[s.status],run:()=>openSession(s.id)}));
+ [['sessions','s'],['compare','c'],['agents','a'],['history','h']].forEach(([v,k])=>it.push({g:'Go to',l:'View: '+cap(v),h:'g '+k,run:()=>setView(v)}));
+ [['1','One pane'],['2','Two columns'],['w','One large, two small'],['4','Four panes']].forEach(([k,l])=>it.push({g:'Layout',l:'Layout: '+l,h:'',run:()=>setLayout(k)}));
+ it.push({g:'Actions',l:'Broadcast a prompt to several agents',h:'Alt+B',run:toggleBC},{g:'Actions',l:'Toggle session details',h:'i',run:toggleIns},{g:'Actions',l:'Switch theme',h:'',run:toggleTheme},{g:'Actions',l:'Keyboard shortcuts',h:'?',run:openKeys});
+ return it;
+}
+function score(q,t){q=q.toLowerCase();t=t.toLowerCase();const i=t.indexOf(q);if(i>-1)return 100-i;let k=0;for(const c of t){if(c===q[k])k++;if(k===q.length)return 20}return -1}
+function renderPal(){
+ const q=$('#palIn').value.trim();
+ let items=palItems();
+ if(q)items=items.map(i=>({i,s:score(q,i.l+' '+i.g)})).filter(x=>x.s>-1).sort((a,b)=>b.s-a.s).map(x=>x.i);
+ palShown=items;palIdx=Math.min(palIdx,Math.max(0,items.length-1));
+ let last='',h='';
+ items.forEach((i,n)=>{if(!q&&i.g!==last){h+=`<li class="g" aria-hidden="true">${i.g}</li>`;last=i.g}h+=`<li class="${n===palIdx?'on':''}" data-pal="${n}" role="option"><span>${esc(i.l)}</span><span class="h">${esc(i.h)}</span></li>`});
+ $('#palList').innerHTML=h||'<li class="g">No match. Try an agent name, a project or a view.</li>';
+ const on=$('#palList .on');if(on&&on.scrollIntoView)on.scrollIntoView({block:'nearest'});
+}
+function openPalette(){palIdx=0;$('#palIn').value='';openScrim('#palette','#palIn');renderPal()}
+function runPal(n){const it=palShown[n];if(!it)return;closeScrims();it.run()}
+function openNew(pre){
+ pre=pre||{};const fs=focusSession();
+ const proj=pre.project||(fs?fs.project:PROJECTS[0].id),ag=pre.agent||'claude';
+ $('#newm').innerHTML=`<form class="modal" data-form="new"><div class="mh"><b>New session</b><button type="button" class="ib" data-act="close" aria-label="Close">${ic('x')}</button></div><div class="mb">
+  <div><label class="lbl" for="nProj">Project folder</label><select class="field" id="nProj" name="project">${PROJECTS.map(p=>`<option value="${p.id}"${p.id===proj?' selected':''}>~/dev/${p.id}</option>`).join('')}</select></div>
+  <div><span class="lbl">Agent</span><div class="agrid" role="radiogroup" aria-label="Agent">${AGENTS.map(a=>`<label class="agc${a.state==='missing'?' dis':''}" style="--c:${a.color}"><input type="radio" name="agent" value="${a.id}" ${a.id===ag?'checked':''} ${a.state==='missing'?'disabled':''}><span class="agcb"><span class="glyph">${a.g}</span><span class="nm">${esc(a.name)}<small>${a.state==='missing'?'not installed':esc(a.cmd)}</small></span></span></label>`).join('')}</div></div>
+  <div><label class="lbl" for="nProf">Profile</label><select class="field" id="nProf" name="profile">${PROFILES.map(p=>`<option>${p.id}</option>`).join('')}</select></div>
+  <label class="chk"><input type="checkbox" name="worktree" checked><span>Use a separate git worktree<br><span class="mute" style="font-size:11.5px">Lets several agents work on the same repo without overwriting each other.</span></span></label>
+  <div><label class="lbl" for="nPrompt">First prompt (optional)</label><textarea class="field" id="nPrompt" name="prompt" placeholder="What should the agent do?"></textarea></div>
+ </div><div class="mf"><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary" type="submit">Launch</button></div></form>`;
+ openScrim('#newm','#nPrompt');
+}
+function openKeys(){
+ const rows=[[CMD+'K','Command palette'],['Alt+N','New session'],['Alt+B','Broadcast to several agents'],['Alt+1 to 4','Focus pane'],['[ and ]','Previous or next pane'],['g then s','Sessions view'],['g then c','Compare view'],['g then a','Agents view'],['g then h','History view'],['i','Toggle session details'],['?','This list'],['Esc','Close any dialog']];
+ $('#keysm').innerHTML=`<div class="modal"><div class="mh"><b>Keyboard shortcuts</b><button class="ib" data-act="close" aria-label="Close">${ic('x')}</button></div><div class="mb keys">${rows.map(r=>`<div><span>${r[1]}</span><kbd>${r[0]}</kbd></div>`).join('')}</div></div>`;
+ openScrim('#keysm','.ib');
+}
+
+/* ---------- actions ---------- */
+function setLayout(l){S.layout=l;S.maxed=null;if(S.view!=='sessions')setView('sessions');else render();save()}
+function toggleBC(){
+ if(S.view!=='sessions')setView('sessions');
+ S.bc=!S.bc;if(S.bc){visIdx().forEach(i=>{if(S.slots[i])S.bcSel.add(S.slots[i])})}
+ renderBC();if(S.bc){const i=$('#bcBar input[name=m]');if(i)i.focus()}
+}
+function toggleIns(){S.ins=!S.ins;$('#app').classList.toggle('noins',!S.ins);$('#insBtn').classList.toggle('on',S.ins);save()}
+function toggleTheme(){S.theme=S.theme==='dark'?'light':'dark';applyTheme();save()}
+function applyTheme(){document.documentElement.dataset.theme=S.theme;$('#themeBtn').innerHTML=ic(S.theme==='dark'?'sun':'moon')}
+function setFocus(i){
+ if(S.focus===i)return;S.focus=i;
+ $$('.pane').forEach(p=>p.classList.toggle('focus',+p.dataset.slot===i));
+ renderSide();renderIns();
+}
+function toMD(title,blocks){
+ return '# '+title+'\n\n'+blocks.map(b=>{switch(b.t){
+  case 'user':return '**You:** '+b.text;case 'think':return '_'+b.text+'_';
+  case 'tool':return '`'+b.name+'` '+b.arg+(b.out?' ('+b.out+')':'');
+  case 'say':return b.text;case 'sys':return '> '+b.text;case 'err':return '**Error:** '+b.text;
+  case 'diff':return '```diff\n// '+b.file+'\n'+b.lines.map(l=>l[0]+l[1]).join('\n')+'\n```';
+  case 'run':return '```\n'+b.cmd+'\n'+b.out.join('\n')+'\n```';
+  case 'ask':return '> Needs you: '+b.text+(b.ans?' ('+b.ans+')':'');
+  default:return ''}}).join('\n\n')+'\n';
+}
+function download(name,text){
+ try{const u=URL.createObjectURL(new Blob([text],{type:'text/markdown'}));const a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),500);toast({title:'Exported',text:name,sc:'var(--run)'})}
+ catch(e){toast({title:'Export failed',text:'The browser blocked the download.',sc:'var(--err)'})}
+}
+
+document.addEventListener('click',e=>{
+ const pane=e.target.closest('.pane');if(pane&&pane.dataset.slot!=null)setFocus(+pane.dataset.slot);
+ if(e.target.classList.contains('scrim')){closeScrims();return}
+ const t=e.target.closest('[data-act]');
+ if(!t){if(!e.target.closest('#bellDrop'))$('#bellDrop').classList.remove('on');if(!e.target.closest('.side')&&innerWidth<=900)$('#app').classList.remove('sideopen');return}
+ if(!t.closest('#bellDrop')&&t.dataset.act!=='bell')$('#bellDrop').classList.remove('on');
+ const a=t.dataset.act,sid=t.dataset.sid,s=sid?byId(sid):null,slot=pane?+pane.dataset.slot:null;
+ switch(a){
+  case 'view':setView(t.dataset.view);break;
+  case 'palette':openPalette();break;
+  case 'new':openNew();break;
+  case 'quick':{const ag=AGENTS.find(x=>x.id===t.dataset.agent);if(ag.state==='missing'){S.agSel=ag.id;setView('agents');toast({title:`${ag.name} is not installed`,text:'Open the registry to see install steps.',sc:'var(--err)'})}else openNew({agent:ag.id});break}
+  case 'open':openSession(sid);break;
+  case 'close':closeScrims();break;
+  case 'layout':setLayout(t.dataset.layout);break;
+  case 'max':S.maxed=S.maxed===slot?null:slot;renderGrid();renderBC();break;
+  case 'stop':if(s)stopSession(s);break;
+  case 'restart':if(s)restartSession(s);break;
+  case 'close-slot':S.slots[slot]=null;S.maxed=null;render();save();break;
+  case 'ask':answerAsk(sid,t.dataset.bid,t.dataset.ans);break;
+  case 'broadcast':toggleBC();break;
+  case 'bc-toggle':S.bcSel.has(sid)?S.bcSel.delete(sid):S.bcSel.add(sid);renderBC();break;
+  case 'go-compare':{const ids=[...S.bcSel];if(ids.length)S.cmp=new Set(ids);setView('compare');break}
+  case 'cmp-toggle':S.cmp.has(sid)?S.cmp.delete(sid):S.cmp.add(sid);renderCmp();break;
+  case 'adopt':if(s)toast({title:'Branch marked for merge',text:`${s.branch} will be merged into main when you confirm (prototype).`,sc:'var(--run)'});break;
+  case 'merge':if(s)toast({title:'Merge worktree',text:`${s.wt||'This session'} has no conflicts with main (prototype).`,sc:'var(--info)'});break;
+  case 'export':if(s)download(`${s.agent}-${s.project}.md`,toMD((s.blocks.find(b=>b.t==='user')||{text:'Session'}).text,s.blocks));break;
+  case 'ins':toggleIns();break;
+  case 'theme':toggleTheme();break;
+  case 'bell':$('#bellDrop').classList.toggle('on');break;
+  case 'read-all':S.notes.forEach(n=>n.read=true);renderBell();break;
+  case 'note':{const n=S.notes.find(x=>x.sid===sid);if(n)n.read=true;renderBell();$('#bellDrop').classList.remove('on');openSession(sid);break}
+  case 'toggle-side':$('#app').classList.toggle('sideopen');break;
+  case 'ag-sel':S.agSel=t.dataset.agent;renderAgents();break;
+  case 'ag-add':{const n=AGENTS.length+1;AGENTS.push({id:'custom'+n,name:'My agent '+n,cmd:'my-agent',color:'#b79cff',g:'M',state:'ok',ver:'0.1.0',path:'~/bin/my-agent'});S.agSel='custom'+n;renderAgents();renderSide();toast({title:'Agent added',text:'Edit its config on the right, then use Test launch.',sc:'var(--run)'});break}
+  case 'ag-validate':{const r=tomlCheck($('#agEd').value);setOut(r);break}
+  case 'ag-test':{
+   const ag=AGENTS.find(x=>x.id===S.agSel);setOut([]);
+   const steps=ag.state==='missing'?[{ok:0,t:`"${ag.cmd}" was not found on PATH`}]:[{ok:1,t:`Found ${ag.cmd} at ${ag.path}`},{ok:1,t:`Health check passed (${ag.ver})`},{ok:1,t:'Profile default resolved 2 keys from the OS keychain'},{ok:1,t:'Dry run in ~/dev/api-gateway completed'}];
+   steps.forEach((x,i)=>setTimeout(()=>{const o=$('#agOut');if(o)o.insertAdjacentHTML('beforeend',`<li class="${x.ok?'ok':'bad'}">${x.ok?'✓':'✕'} ${esc(x.t)}</li>`)},i*380));break}
+  case 'ag-install':toast({title:'Install steps',text:'The vendor install guide opens in your browser (prototype).',sc:'var(--info)'});break;
+  case 'ag-update':{const ag=AGENTS.find(x=>x.id===S.agSel);ag.state='ok';renderAgents();renderSide();toast({title:`${ag.name} updated`,text:'Health check passed.',sc:'var(--run)'});break}
+  case 'hist-sel':S.hsel=t.dataset.key;fillHist();break;
+  case 'hist-export':{const it=histItems().find(i=>i.key===t.dataset.key);if(it)download(`${it.agent}-${it.project}.md`,toMD(it.title,it.blocks));break}
+ }
+});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.matches&&e.target.matches('tr[data-act]')){e.target.click();return}
+});
+document.addEventListener('submit',e=>{
+ const f=e.target.closest('form');if(!f)return;e.preventDefault();
+ const kind=f.dataset.form;
+ if(kind==='send'){const pane=f.closest('.pane'),s=byId(pane.dataset.sid),i=f.elements.m;const v=i.value.trim();if(!s||!v)return;i.value='';sendTo(s,v)}
+ if(kind==='bc'){const v=f.elements.m.value.trim();const ids=[...S.bcSel].filter(id=>byId(id));if(!v||!ids.length)return;ids.forEach(id=>sendTo(byId(id),v));f.elements.m.value='';toast({title:`Sent to ${ids.length} agent${ids.length>1?'s':''}`,text:'Results appear in each pane. Use Compare results when they finish.',sc:'var(--run)'})}
+ if(kind==='new'){const d=new FormData(f);closeScrims();launch({agent:d.get('agent')||'claude',project:d.get('project'),worktree:!!d.get('worktree'),profile:d.get('profile'),prompt:(d.get('prompt')||'').trim()})}
+});
+document.addEventListener('input',e=>{
+ if(e.target.id==='palIn'){palIdx=0;renderPal()}
+ if(e.target.id==='hq'){S.hq=e.target.value;fillHist()}
+ if(e.target.id==='agEd'){const a=AGENTS.find(x=>x.id===S.agSel);if(a)a.toml=e.target.value}
+});
+$('#palList').addEventListener('click',e=>{const li=e.target.closest('[data-pal]');if(li)runPal(+li.dataset.pal)});
+$('#palette').addEventListener('keydown',e=>{
+ if(e.key==='ArrowDown'){e.preventDefault();palIdx=Math.min(palShown.length-1,palIdx+1);renderPal()}
+ else if(e.key==='ArrowUp'){e.preventDefault();palIdx=Math.max(0,palIdx-1);renderPal()}
+ else if(e.key==='Enter'){e.preventDefault();runPal(palIdx)}
+});
+let gWait=0;
+document.addEventListener('keydown',e=>{
+ const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName),mod=e.metaKey||e.ctrlKey;
+ if(mod&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette();return}
+ if(e.key==='Escape'){closeScrims();$('#bellDrop').classList.remove('on');return}
+ if(e.altKey&&e.code==='KeyN'){e.preventDefault();openNew();return}
+ if(e.altKey&&e.code==='KeyB'){e.preventDefault();toggleBC();return}
+ if(e.altKey&&/^Digit[1-4]$/.test(e.code)){e.preventDefault();const i=+e.code.slice(5)-1;if(visIdx().includes(i)){if(S.view!=='sessions')setView('sessions');setFocus(i);const inp=$(`.pane[data-slot="${i}"] input`);if(inp)inp.focus()}return}
+ if(typing||mod||e.altKey||$('.scrim.on'))return;
+ if(gWait){gWait=0;const v={s:'sessions',c:'compare',a:'agents',h:'history'}[e.key];if(v){e.preventDefault();setView(v)}return}
+ if(e.key==='g'){gWait=1;setTimeout(()=>gWait=0,900);return}
+ if(e.key==='i')toggleIns();
+ else if(e.key==='?')openKeys();
+ else if(e.key==='['||e.key===']'){const v=visIdx(),k=v.indexOf(S.focus),n=v[(k+(e.key===']'?1:v.length-1))%v.length];setFocus(n)}
+});
+
+/* ---------- persistence ---------- */
+const KEY='ucal-proto-v1';
+function save(){try{localStorage.setItem(KEY,JSON.stringify({layout:S.layout,slots:S.slots,focus:S.focus,theme:S.theme,ins:S.ins}))}catch(e){}}
+function restore(){
+ try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(!d)return false;
+  if(['1','2','4','w'].includes(d.layout))S.layout=d.layout;
+  if(Array.isArray(d.slots))S.slots=d.slots.slice(0,4).map(id=>byId(id)?id:null);
+  while(S.slots.length<4)S.slots.push(null);
+  S.focus=Math.min(3,Math.max(0,d.focus|0));S.theme=d.theme==='light'?'light':'dark';S.ins=d.ins!==false;return true}
+ catch(e){return false}
+}
+
+/* ---------- boot ---------- */
+seed();
+const restored=restore();
+$$('[data-ic]').forEach(el=>el.insertAdjacentHTML('afterbegin',ic(el.dataset.ic)));
+$$('[data-k]').forEach(el=>el.textContent=CMD+el.dataset.k);
+applyTheme();$('#app').classList.toggle('noins',!S.ins);$('#insBtn').classList.toggle('on',S.ins);
+S.bcSel=new Set(S.slots.filter(Boolean));
+setView('sessions');
+if(restored)setTimeout(()=>toast({title:'Layout restored',text:'Your panes are back where you left them.',sc:'var(--info)'}),400);
+setInterval(tick,1100);
+setInterval(()=>$$('.el').forEach(el=>{const s=byId(el.dataset.sid);if(s)el.textContent=dur((s.stoppedAt||Date.now())-s.started)}),1000);
+})();
+</script>
+</body>
+</html>

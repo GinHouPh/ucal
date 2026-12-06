@@ -5,7 +5,10 @@ classes + the embedded JS behaviour). Companion to **Design Schema v1**
 (`docs/design-schema.md`), which transcribed `ucal_full_interactive_prototype_v3.html` —
 the schema the Rust port currently ships.
 
-v2 is a new information architecture, not a reskin. Everything below is transcribed from
+v2 is a new information architecture, not a reskin. **The Rust port now ships this
+schema** (the 0.6.0 interface); two light-theme values (`dim`, toggle track) were
+lifted past the schema's literal values to keep the app's own contrast floors, as
+documented in `theme.rs`. Everything below is transcribed from
 the prototype's **cascade-resolved** values. Status markers, where used:
 `NEW` = does not exist in v1, `CHANGED` = exists in v1 with different values/behaviour,
 `CARRIED` = unchanged from v1, `GAP` = required by the product but not defined here.

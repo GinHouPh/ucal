@@ -302,6 +302,112 @@ pub fn progress(ui: &mut Ui, percent: u8, waiting: bool) {
     }
 }
 
+/// Ellipsizes `text` to `width` using the painter's metrics.
+pub fn truncate_to_width(ui: &Ui, text: &str, font: egui::FontId, width: f32) -> String {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT());
+    if galley.size().x <= width {
+        return text.to_owned();
+    }
+    let dots = "\u{2026}";
+    let mut result = String::new();
+    for character in text.chars() {
+        let candidate = format!("{result}{character}{dots}");
+        let measured = ui
+            .painter()
+            .layout_no_wrap(candidate.clone(), font.clone(), TEXT());
+        if measured.size().x > width {
+            break;
+        }
+        result.push(character);
+    }
+    if !result.ends_with(dots) {
+        result.push_str(dots);
+    }
+    result
+}
+
+/// Schema v2 status vocabulary: colour + shape, never colour alone.
+/// Running pulses (static here), waiting wears a halo, idle is hollow, error
+/// is a diamond; finished states are a neutral filled dot.
+pub fn status_dot(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    status: crate::engine::SessionStatus,
+) {
+    use crate::engine::SessionStatus::*;
+    match status {
+        Running => {
+            painter.circle_filled(center, radius, GREEN());
+        }
+        Waiting => {
+            painter.circle_filled(center, radius, AMBER());
+            let halo = Stroke::new(2.5_f32, AMBER().gamma_multiply(0.35));
+            painter.circle_stroke(center, radius + 2.5, halo);
+        }
+        Idle => {
+            painter.circle_stroke(center, radius, Stroke::new(1.5_f32, IDLE_C()));
+        }
+        Error => {
+            // A diamond: the square rotated 45 degrees.
+            let points = [
+                egui::pos2(center.x, center.y - radius),
+                egui::pos2(center.x + radius, center.y),
+                egui::pos2(center.x, center.y + radius),
+                egui::pos2(center.x - radius, center.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                points.to_vec(),
+                RED(),
+                Stroke::NONE,
+            ));
+        }
+        Done | Exited | Interrupted => {
+            painter.circle_filled(center, radius, IDLE_C());
+        }
+    }
+}
+
+/// `.stat` pill: status dot (shape-coded), label, 1px border in the status
+/// colour at 45% over the panel.
+pub fn status_pill(ui: &mut Ui, status: crate::engine::SessionStatus) -> Response {
+    use crate::engine::SessionStatus::*;
+    let color = match status {
+        Running => GREEN(),
+        Waiting => AMBER(),
+        Idle => IDLE_C(),
+        Error => RED(),
+        Done | Exited | Interrupted => IDLE_C(),
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(status.label().to_owned(), mono(9.5), color);
+    let size = Vec2::new(galley.size().x + 8.0 + 4.0 + 12.0, 18.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    let border = Stroke::new(1.0_f32, color.gamma_multiply(0.55));
+    ui.painter().rect(
+        rect,
+        cr(9),
+        Color32::TRANSPARENT,
+        border,
+        egui::StrokeKind::Inside,
+    );
+    status_dot(
+        ui.painter(),
+        egui::pos2(rect.left() + 7.0, rect.center().y),
+        3.0,
+        status,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    response
+}
+
 /// Agent icon chip (`.agenticon`).
 pub fn agent_chip(ui: &mut Ui, glyph: &str, style: (Color32, Color32), size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());

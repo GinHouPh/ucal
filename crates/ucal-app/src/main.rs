@@ -9,6 +9,7 @@ mod cards;
 mod chrome;
 mod collections;
 mod engine;
+mod inspector;
 mod live_engine;
 mod mock_engine;
 mod modal_forms;
@@ -24,12 +25,10 @@ mod toasts;
 mod widgets;
 
 use crate::actions::Action;
-use crate::app::{AppState, Page};
+use crate::app::{AppState, LayoutMode, Page};
 use crate::theme::*;
-use crate::widgets::{button, text, BtnKind};
-use eframe::egui::{
-    self, Align, CursorIcon, Frame, Layout, Margin, Response, Sense, Stroke, Ui, Vec2,
-};
+use crate::widgets::text;
+use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, Sense, Stroke, Ui, Vec2};
 
 struct UcalApp {
     state: AppState,
@@ -77,6 +76,7 @@ impl eframe::App for UcalApp {
                 "agents" => Some(Page::Agents),
                 "projects" => Some(Page::Projects),
                 "profiles" => Some(Page::Profiles),
+                "compare" => Some(Page::Compare),
                 "settings" => Some(Page::Settings),
                 "live" => Some(Page::Live),
                 _ => None,
@@ -92,6 +92,54 @@ impl eframe::App for UcalApp {
         // Ctrl+L: jump to the live canvas of the current project.
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
             actions.push(Action::GoLive(self.state.live_project.clone()));
+        }
+        // Schema v2 chords and toggles only apply when no dialog owns the
+        // keyboard and no terminal is focused (typing must reach the PTY).
+        let typing = self.state.modal.is_some() || self.state.input_target().is_some();
+        if !typing {
+            if ctx.input(|input| input.key_pressed(egui::Key::G)) {
+                self.state.chord_at = Some(std::time::Instant::now());
+            } else if let Some(started) = self.state.chord_at {
+                if started.elapsed() > std::time::Duration::from_millis(900) {
+                    self.state.chord_at = None;
+                } else {
+                    let target = ctx.input(|input| {
+                        [egui::Key::S, egui::Key::C, egui::Key::A, egui::Key::H]
+                            .into_iter()
+                            .find_map(|key| {
+                                input
+                                    .key_pressed(key)
+                                    .then_some(crate::app::chord_target(key))
+                                    .flatten()
+                            })
+                    });
+                    if let Some(page) = target {
+                        actions.push(Action::Go(page));
+                        self.state.chord_at = None;
+                    }
+                }
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::I)) {
+                actions.push(Action::ToggleInspector);
+            }
+            // `?` (Shift+Slash) opens the shortcut list, like the prototype.
+            if ctx.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Text(text) if text == "?"))
+            }) {
+                actions.push(Action::Help);
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::OpenBracket)) {
+                actions.push(Action::FocusPaneStep(-1));
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::CloseBracket)) {
+                actions.push(Action::FocusPaneStep(1));
+            }
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::N)) {
+                actions.push(Action::LaunchAgent);
+            }
         }
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             // Fullscreen first: Esc leaves the fullscreen live view before it
@@ -118,31 +166,56 @@ impl eframe::App for UcalApp {
         ctx.layer_painter(egui::LayerId::background())
             .rect_filled(ctx.content_rect(), 0, BG());
 
-        // The rail is added first, so it owns the full window height and the
-        // title bar starts just after it.
+        // Schema v2 shell: 46px top bar with the view tabs, 262px sidebar,
+        // 300px inspector, 24px status bar. The fullscreen live view keeps
+        // only its tile.
         let fullscreen_live = self.state.live_fullscreen && self.state.page == Page::Live;
-        let rail_width = if self.state.sidebar_collapsed {
-            70.0
-        } else {
-            218.0
-        };
         if !fullscreen_live {
-            egui::SidePanel::left("ucal-rail")
-                .exact_width(rail_width)
-                .resizable(false)
-                .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
-                .show(ctx, |ui| {
-                    rail::sidebar(&mut self.state, ui, &mut actions);
-                });
-
             egui::TopBottomPanel::top("ucal-top")
-                .exact_height(34.0)
-                .frame(Frame::new().fill(TOP()))
+                .exact_height(46.0)
+                .frame(Frame::new().fill(TOP()).inner_margin(Margin::same(0)))
                 .show(ctx, |ui| {
                     top_bar(&mut self.state, ui, &mut actions);
                     ui.painter().hline(
                         ui.max_rect().x_range(),
                         ui.max_rect().bottom() - 0.5,
+                        Stroke::new(1.0_f32, LINE()),
+                    );
+                });
+
+            if !self.state.sidebar_collapsed {
+                egui::SidePanel::left("ucal-rail")
+                    .exact_width(262.0)
+                    .resizable(false)
+                    .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin {
+                        left: 0,
+                        right: 0,
+                        top: 8,
+                        bottom: 8,
+                    }))
+                    .show(ctx, |ui| {
+                        rail::sidebar(&mut self.state, ui, &mut actions);
+                    });
+            }
+
+            if self.state.inspector {
+                egui::SidePanel::right("ucal-inspector")
+                    .exact_width(300.0)
+                    .resizable(false)
+                    .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
+                    .show(ctx, |ui| {
+                        inspector::inspector(&mut self.state, ui, &mut actions);
+                    });
+            }
+
+            egui::TopBottomPanel::bottom("ucal-sbar")
+                .exact_height(24.0)
+                .frame(Frame::new().fill(SIDE_RAIL()).inner_margin(Margin::same(0)))
+                .show(ctx, |ui| {
+                    inspector::status_bar(&mut self.state, ui);
+                    ui.painter().hline(
+                        ui.max_rect().x_range(),
+                        ui.max_rect().top() + 0.5,
                         Stroke::new(1.0_f32, LINE()),
                     );
                 });
@@ -177,6 +250,9 @@ impl eframe::App for UcalApp {
                                 page_area(ui, |ui| match self.state.page {
                                     Page::Overview => {
                                         pages::overview::ui(&mut self.state, ui, &mut actions)
+                                    }
+                                    Page::Compare => {
+                                        pages::compare::ui(&mut self.state, ui, &mut actions)
                                     }
                                     Page::Sessions => {
                                         pages::sessions::ui(&mut self.state, ui, &mut actions)
@@ -246,103 +322,266 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
     // The whole bar is the title bar: drag it to move the window, double-click
     // it to maximise. Registered first so the widgets below win the hit test.
     chrome::title_drag(ui, "ucal-title-drag", rect, &ctx);
+
     let mut content = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(22.0, 0.0)))
+            .max_rect(rect)
             .layout(Layout::left_to_right(Align::Center)),
     );
     let ui = &mut content;
+    ui.spacing_mut().item_spacing.x = 8.0;
+    ui.add_space(12.0);
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        // The sidebar folds from the header, where it is easy to find.
-        if button(
-            ui,
-            if app.sidebar_collapsed { "»" } else { "«" },
-            BtnKind::Icon,
-        )
-        .clicked()
+    // Brand: UCAL + the amber cursor block + the tag (hidden on narrow windows).
+    text(ui, "UCAL", semi(15.0), TEXT());
+    let (cursor, _) = ui.allocate_exact_size(Vec2::new(8.0, 15.0), Sense::hover());
+    ui.painter().rect_filled(cursor, cr(1), ACCENT());
+    if ui.available_width() > 980.0 {
+        text(ui, "Universal CLI Agent Launcher", sans(10.5), DIM());
+    }
+
+    // View tabs (schema 5.1): Sessions, Compare, Agents, History.
+    ui.add_space(6.0);
+    let tabs: [(Page, &str, &str, &str); 4] = [
+        (Page::Live, "\u{25A6}", "Sessions", "g s"),
+        (Page::Compare, "\u{21C4}", "Compare", "g c"),
+        (Page::Agents, "\u{25C7}", "Agents", "g a"),
+        (Page::Activity, "\u{25F7}", "History", "g h"),
+    ];
+    for (page, glyph, label, hint) in tabs {
+        let active = app.page == page;
+        let tab_rect = tab_button(ui, glyph, label, hint, active);
+        if ui
+            .interact(tab_rect, egui::Id::new(("ucal-tab", label)), Sense::click())
+            .clicked()
         {
-            actions.push(Action::ToggleSidebar);
+            actions.push(Action::Go(page));
         }
-        text(ui, "Workspace", sans(11.0), MUTED());
-        text(ui, "/", sans(11.0), DIM());
-        text(ui, app.page.breadcrumb(), bold(11.0), TEXT());
-    });
+    }
 
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 9.0;
-        // Window controls sit in the very corner, then the workspace chrome.
+        ui.spacing_mut().item_spacing.x = 6.0;
         chrome::window_buttons(ui, &ctx);
-        ui.add_space(6.0);
-        avatar(ui, "D");
-        if button(ui, "♧", BtnKind::Icon).clicked() {
+        ui.add_space(4.0);
+        // Theme toggle.
+        if icon_button(
+            ui,
+            if theme::light_mode() {
+                "\u{263E}"
+            } else {
+                "\u{263C}"
+            },
+        ) {
+            actions.push(Action::ToggleSetting("theme".into()));
+        }
+        // Notifications bell.
+        if icon_button(ui, "\u{266B}") {
             actions.push(Action::Notifications);
         }
-        if search_button(ui).clicked() {
+        // Inspector toggle (i).
+        if icon_button_active(ui, "\u{25EC}", app.inspector) {
+            actions.push(Action::ToggleInspector);
+        }
+        // Broadcast: the bar lives on the Sessions grid.
+        if icon_button_active(ui, "\u{21C9}", app.page == Page::Live) {
+            actions.push(Action::Go(Page::Live));
+        }
+        // Layout switcher: 1 / 2 / W / 4.
+        let seg: [(LayoutMode, &str); 4] = [
+            (LayoutMode::Focus, "1"),
+            (LayoutMode::SplitV, "2"),
+            (LayoutMode::Wide, "W"),
+            (LayoutMode::Grid4, "4"),
+        ];
+        for (mode, label) in seg {
+            let on = app.layout_mode == mode;
+            let (_, response) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
+            let rect = response.rect;
+            if on {
+                ui.painter().rect_filled(rect, cr(3), PANEL2());
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(rect.left(), rect.bottom() - 2.0),
+                        egui::pos2(rect.right(), rect.bottom()),
+                    ),
+                    0,
+                    ACCENT(),
+                );
+            } else if response.hovered() {
+                ui.painter().rect_filled(rect, cr(3), PANEL2());
+            }
+            let color = if on { ACCENT() } else { DIM() };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), mono(10.0), color);
+            ui.painter()
+                .galley(rect.center() - galley.size() / 2.0, galley, color);
+            if response.clicked() {
+                if app.page != Page::Live {
+                    actions.push(Action::Go(Page::Live));
+                }
+                actions.push(Action::SetLayout(mode));
+            }
+        }
+        ui.add_space(6.0);
+        // Command palette trigger (Ctrl+K).
+        if palette_trigger(ui) {
             actions.push(Action::Palette);
         }
+        // Overflow: the pages the v2 schema leaves to v1 (Overview, All
+        // sessions, Projects, Profiles, Settings).
+        ui.menu_button("\u{22EF}", |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let more: [(Page, &str); 5] = [
+                (Page::Overview, "Overview"),
+                (Page::Sessions, "All sessions"),
+                (Page::Projects, "Projects"),
+                (Page::Profiles, "Profiles"),
+                (Page::Settings, "Settings"),
+            ];
+            for (page, label) in more {
+                if ui.button(label).clicked() {
+                    actions.push(Action::Go(page));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui
+                .button(if app.sidebar_collapsed {
+                    "Show sidebar"
+                } else {
+                    "Hide sidebar"
+                })
+                .clicked()
+            {
+                actions.push(Action::ToggleSidebar);
+                ui.close();
+            }
+        });
     });
 }
 
-fn avatar(ui: &mut Ui, initial: &str) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 11.0, AVATAR_BG());
+/// One `.tab`: glyph + label + kbd hint, active = panel fill + amber
+/// underline. Returns the rect the click is registered on.
+fn tab_button(
+    ui: &mut Ui,
+    glyph: &str,
+    label: &str,
+    hint: &str,
+    active: bool,
+) -> eframe::egui::Rect {
     let galley = ui
         .painter()
-        .layout_no_wrap(initial.to_owned(), bold(10.0), AVATAR_TEXT());
-    let position = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(position, galley, AVATAR_TEXT());
+        .layout_no_wrap(label.to_owned(), sans(12.0), TEXT());
+    let glyph_galley = ui
+        .painter()
+        .layout_no_wrap(glyph.to_owned(), sans(12.0), TEXT());
+    let hint_galley = ui
+        .painter()
+        .layout_no_wrap(hint.to_owned(), mono(9.0), DIM());
+    let width = glyph_galley.size().x + 7.0 + galley.size().x + 7.0 + hint_galley.size().x + 20.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::hover());
+    if active {
+        ui.painter().rect_filled(rect, cr(3), PANEL2());
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 8.0, rect.bottom() - 2.0),
+                egui::pos2(rect.right() - 8.0, rect.bottom()),
+            ),
+            0,
+            ACCENT(),
+        );
+    } else if ui
+        .interact(
+            rect,
+            egui::Id::new(("ucal-tab-hover", label)),
+            Sense::hover(),
+        )
+        .hovered()
+    {
+        ui.painter().rect_filled(rect, cr(3), PANEL());
+    }
+    let color = if active { TEXT() } else { MUTED() };
+    let mut x = rect.left() + 10.0;
+    for (galley, paint_color) in [(glyph_galley, color), (galley, color), (hint_galley, DIM())] {
+        let advance = galley.size().x + 7.0;
+        ui.painter().galley(
+            egui::pos2(x, rect.center().y - galley.size().y / 2.0),
+            galley,
+            paint_color,
+        );
+        x += advance;
+    }
+    rect
 }
 
-/// `.btn` with the `⌕ Search anything` label and inline `Ctrl K` key badge.
-fn search_button(ui: &mut Ui) -> Response {
-    let key_font = mono(9.0);
-    let label = ui
+/// `.ib`: bare icon button with hover fill.
+fn icon_button(ui: &mut Ui, glyph: &str) -> bool {
+    icon_button_active(ui, glyph, false)
+}
+
+fn icon_button_active(ui: &mut Ui, glyph: &str, on: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::click());
+    if on || response.hovered() {
+        ui.painter().rect_filled(rect, cr(3), PANEL2());
+    }
+    let color = if on {
+        ACCENT()
+    } else if response.hovered() {
+        TEXT()
+    } else {
+        DIM()
+    };
+    let galley = ui
         .painter()
-        .layout_no_wrap("⚲  Search anything".to_owned(), sans(11.0), MUTED());
+        .layout_no_wrap(glyph.to_owned(), sans(12.0), color);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, color);
+    response.clicked()
+}
+
+/// `.cmdk`: the "Launch or switch" trigger with its Ctrl K badge.
+fn palette_trigger(ui: &mut Ui) -> bool {
+    let label =
+        ui.painter()
+            .layout_no_wrap("\u{2315}  Launch or switch".to_owned(), sans(11.0), DIM());
     let key = ui
         .painter()
-        .layout_no_wrap("Ctrl K".to_owned(), key_font, DIM());
+        .layout_no_wrap("Ctrl K".to_owned(), mono(9.0), DIM());
     let size = Vec2::new(
-        label.size().x + key.size().x + 36.0,
-        label.size().y.max(key.size().y) + 14.0,
+        label.size().x + key.size().x + 34.0,
+        label.size().y.max(key.size().y) + 12.0,
     );
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let hovered = response.hovered();
     ui.painter().rect(
         rect,
-        cr(8),
-        PANEL(),
-        Stroke::new(1.0_f32, if hovered { HOVER_LINE() } else { LINE() }),
+        cr(3),
+        BG(),
+        Stroke::new(1.0_f32, if response.hovered() { MUTED() } else { LINE() }),
         egui::StrokeKind::Inside,
     );
-    let color = if hovered { TEXT() } else { MUTED() };
-    let label = ui
-        .painter()
-        .layout_no_wrap("⚲  Search anything".to_owned(), sans(11.0), color);
     ui.painter().galley(
-        egui::pos2(rect.left() + 11.0, rect.center().y - label.size().y / 2.0),
+        egui::pos2(rect.left() + 10.0, rect.center().y - label.size().y / 2.0),
         label,
-        color,
+        if response.hovered() { TEXT() } else { DIM() },
     );
     let key_rect = egui::Rect::from_min_size(
         egui::pos2(
-            rect.right() - 11.0 - key.size().x - 8.0,
-            rect.center().y - key.size().y / 2.0 - 3.0,
+            rect.right() - key.size().x - 16.0,
+            rect.center().y - key.size().y / 2.0 - 2.0,
         ),
-        key.size() + Vec2::new(8.0, 6.0),
+        key.size() + Vec2::new(8.0, 5.0),
     );
     ui.painter().rect(
         key_rect,
-        cr(4),
-        eframe::egui::Color32::TRANSPARENT,
-        Stroke::new(1.0_f32, eframe::egui::Color32::from_rgb(0x39, 0x47, 0x54)),
+        cr(3),
+        Color32::TRANSPARENT,
+        Stroke::new(1.0_f32, LINE()),
         egui::StrokeKind::Inside,
     );
     ui.painter()
         .galley(key_rect.center() - key.size() / 2.0, key, DIM());
-    response.on_hover_cursor(CursorIcon::PointingHand)
+    response.clicked()
 }
 
 fn main() -> eframe::Result<()> {

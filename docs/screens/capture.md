@@ -5,15 +5,15 @@ debug-only capture affordance, so a refresh needs no clicking:
 
 | File | Page | Palette | Engine |
 |---|---|---|---|
-| `overview.png` | overview | dark | prototype (seeded demo data) |
-| `sessions-light.png` | sessions | light | prototype |
+| `sessions.png` | live (Sessions tab) | dark | prototype (seeded demo data) |
+| `compare.png` | compare | dark | prototype |
+| `overview.png` | overview | light | prototype |
 | `settings-light.png` | settings | light | prototype |
-| `live.png` | live tile | dark | **live** — a real agent session |
 
 The hooks live in `main.rs` under `#[cfg(debug_assertions)]` and are
 compiled out of release binaries:
 
-- `UCAL_SHOT_PAGE=overview|sessions|activity|agents|projects|profiles|settings|live`
+- `UCAL_SHOT_PAGE=overview|sessions|compare|activity|agents|projects|profiles|settings|live`
   pins the page every frame, so the capture does not have to navigate.
 - `UCAL_SHOT_LIGHT=1` forces the light palette for the frame.
 

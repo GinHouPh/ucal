@@ -515,7 +515,7 @@ Tests: 74 app + 42 core. Final state: `cargo fmt --check`, `cargo clippy --works
 --all-targets -- -D warnings`, `cargo test --workspace` all green; the live app starts, renders
 and exits cleanly.
 
-## 22. Post-milestone releases (0.3.0 → 0.5.7)
+## 22. Post-milestone releases (0.3.0 → 0.6.0)
 
 After M9 the plan went into release cadence, driven by dogfooding and the PRD's
 remaining P1/P2 items. Each release kept the three-OS CI matrix, `cargo-deny`
@@ -665,6 +665,21 @@ read-only profile flag stopped being advisory: adapters can declare
 `readonly_args` in `agents.toml`, a read-only launch appends them to the
 child's argv, and the tile shows a READ-ONLY badge — verified end-to-end
 against a real PTY. Tests at 0.5.1: 106 app + 53 core.
+
+### 0.6.0 — the interface is re-based on design schema v2
+
+A second prototype arrived (`ucal-prototype.html`) with a new information
+architecture, and the app was re-based onto it (`docs/design-schema-v2.md`):
+IBM Plex Mono everywhere, amber accent on teal-charcoal, a warm-paper light
+theme, status as colour + shape, top-bar tabs with `g`-chords, a projects
+sidebar, a session inspector, a status bar, a Wide pane layout and a Compare
+view. The honesty rules carried over and sharpened: the prototype's transcript
+blocks, approval buttons and diff statistics are simulation, so the port keeps
+only UCAL-owned facts and states the refusal in the interface - the Compare
+cards show status, branch, worktree, exit code and uptime, and the "files
+touched" section says why the rest cannot be shown. The theme tokens carry
+test floors (4.5:1 small copy, 3:1 controls) which lifted two of the schema's
+light-theme values; the deviation is documented in `theme.rs`.
 
 ## 23. What is deliberately not done
 

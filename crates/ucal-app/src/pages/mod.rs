@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod compare;
 pub mod live;
 pub mod overview;
 pub mod profiles;

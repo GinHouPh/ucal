@@ -165,22 +165,47 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         return;
     }
 
-    let (columns, rows) = if maximized {
-        (1, 1)
-    } else {
-        (app.layout_mode.columns(), app.layout_mode.rows())
-    };
     let gap = 8.0;
-    let tile_width = ((grid.width() - gap * (columns as f32 - 1.0)) / columns as f32).floor();
-    let tile_height = ((grid.height() - gap * (rows as f32 - 1.0)) / rows as f32).floor();
-    for (index, session) in sessions.iter().take(columns * rows).enumerate() {
+    // Schema v2 `lw`: one large pane on the left, two stacked on the right.
+    let wide = !maximized && app.layout_mode == LayoutMode::Wide;
+    let layout = app.layout_mode;
+    let pane_rect = move |index: usize| -> Rect {
+        if wide {
+            let left_w = ((grid.width() - gap) * 1.35 / 2.35).floor();
+            if index == 0 {
+                return Rect::from_min_size(grid.min, Vec2::new(left_w, grid.height()));
+            }
+            let right_x = grid.left() + left_w + gap;
+            let right_w = grid.right() - right_x;
+            let row = index - 1;
+            let h = ((grid.height() - gap) / 2.0).floor();
+            return Rect::from_min_size(
+                egui::pos2(right_x, grid.top() + row as f32 * (h + gap)),
+                Vec2::new(right_w, h),
+            );
+        }
+        let (columns, rows) = (layout.columns(), layout.rows());
+        let tile_width = ((grid.width() - gap * (columns as f32 - 1.0)) / columns as f32).floor();
+        let tile_height = ((grid.height() - gap * (rows as f32 - 1.0)) / rows as f32).floor();
         let column = index % columns;
         let row = index / columns;
-        let min = egui::pos2(
-            grid.left() + column as f32 * (tile_width + gap),
-            grid.top() + row as f32 * (tile_height + gap),
-        );
-        let rect = Rect::from_min_size(min, Vec2::new(tile_width, tile_height));
+        Rect::from_min_size(
+            egui::pos2(
+                grid.left() + column as f32 * (tile_width + gap),
+                grid.top() + row as f32 * (tile_height + gap),
+            ),
+            Vec2::new(tile_width, tile_height),
+        )
+    };
+    let visible = if maximized {
+        1
+    } else if wide {
+        3
+    } else {
+        app.layout_mode.columns() * app.layout_mode.rows()
+    };
+    for (index, session) in sessions.iter().take(visible).enumerate() {
+        let rect = pane_rect(index);
         // While a tile is being carried, mark the tile under the pointer as
         // the drop target: releasing there swaps the two panes.
         if let (Some(source), Some(pointer)) =

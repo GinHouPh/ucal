@@ -8,18 +8,20 @@ per project, and tells you when one needs your input or has exited.
 **Download:** prebuilt binaries for Windows, macOS (Apple silicon) and Linux are
 attached to the [latest release](https://github.com/GinHouPh/ucal/releases/latest).
 
-The UI is a faithful port of the interactive prototype in
-`ucal_full_interactive_prototype_v3.html`; the design contract lives in
-[docs/design-schema.md](docs/design-schema.md), and
+The UI is a faithful port of the interactive prototype in `ucal-prototype.html`
+(design schema v2: amber accent, IBM Plex Mono, top-bar tabs, session inspector,
+status bar); the design contract lives in
+[docs/design-schema-v2.md](docs/design-schema-v2.md), and
 [docs/project-plan.md](docs/project-plan.md) records how the implementation went.
 
 | Dark | Light |
 | --- | --- |
-| ![Overview in the dark palette](docs/screens/overview.png) | ![All sessions in the light palette](docs/screens/sessions-light.png) |
+| ![Sessions grid in the dark palette](docs/screens/sessions.png) | ![Overview in the light palette](docs/screens/overview.png) |
 
-The live canvas runs one real PTY per tile:
+The Sessions grid runs one real PTY per tile, with a Compare view that only
+compares what UCAL owns:
 
-![Live session canvas](docs/screens/live.png)
+| ![Compare results](docs/screens/compare.png) |
 
 ## Two engines, one interface
 

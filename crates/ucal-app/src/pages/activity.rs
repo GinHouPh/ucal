@@ -32,7 +32,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 let types = [
                     ("all", "All event types"),
                     ("complete", "Completed"),
-                    ("waiting", "Needs input"),
+                    ("waiting", "needs you"),
                     ("launch", "Session started"),
                     ("restore", "Restored"),
                 ]

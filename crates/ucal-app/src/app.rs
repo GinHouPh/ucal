@@ -15,6 +15,7 @@ pub enum Page {
     Sessions,
     Activity,
     Agents,
+    Compare,
     Projects,
     Profiles,
     Settings,
@@ -26,8 +27,9 @@ impl Page {
         match self {
             Self::Overview => "Overview",
             Self::Sessions => "All sessions",
-            Self::Activity => "Activity",
-            Self::Agents => "Agent library",
+            Self::Activity => "History",
+            Self::Agents => "Agent registry",
+            Self::Compare => "Compare results",
             Self::Projects => "Projects",
             Self::Profiles => "Profiles",
             Self::Settings => "Settings",
@@ -39,6 +41,8 @@ impl Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutMode {
     SplitV,
+    /// One large pane on the left, two stacked on the right (the v2 `lw` grid).
+    Wide,
     SplitH,
     Grid2,
     Grid4,
@@ -52,9 +56,10 @@ impl LayoutMode {
         Self::ALL.into_iter().find(|mode| mode.key() == key)
     }
 
-    pub const ALL: [LayoutMode; 6] = [
+    pub const ALL: [LayoutMode; 7] = [
         LayoutMode::SplitV,
         LayoutMode::SplitH,
+        LayoutMode::Wide,
         LayoutMode::Grid2,
         LayoutMode::Grid4,
         LayoutMode::Grid6,
@@ -63,6 +68,7 @@ impl LayoutMode {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::Wide => "wide",
             Self::SplitV => "splitv",
             Self::SplitH => "splith",
             Self::Grid2 => "grid2",
@@ -74,6 +80,7 @@ impl LayoutMode {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Wide => "One large, two small",
             Self::SplitV => "Split 2 · side by side",
             Self::SplitH => "Split · stacked",
             Self::Grid2 => "2-up",
@@ -85,6 +92,7 @@ impl LayoutMode {
 
     pub fn columns(self) -> usize {
         match self {
+            Self::Wide => 0, // special-cased in the grid (1.35fr / 1fr)
             Self::SplitV | Self::Grid2 | Self::Grid4 => 2,
             Self::SplitH | Self::Focus => 1,
             Self::Grid6 => 3,
@@ -93,6 +101,7 @@ impl LayoutMode {
 
     pub fn rows(self) -> usize {
         match self {
+            Self::Wide => 0, // special-cased in the grid
             Self::SplitV | Self::Grid2 | Self::Focus => 1,
             Self::SplitH | Self::Grid4 | Self::Grid6 => 2,
         }
@@ -276,6 +285,15 @@ pub struct AppState {
     pub tile_surfaces: HashMap<String, (Rect, f32, f32)>,
     pub mouse_buttons_down: u8,
     pub mouse_wheel_remainder: f32,
+    /// Schema v2: the persistent right-hand session details panel (300 px),
+    /// toggled with `i`. Ephemeral: the prototype persists it, the port starts
+    /// open every run.
+    pub inspector: bool,
+    /// Schema v2 Compare view: the sessions picked for comparison.
+    pub compare_sel: Vec<String>,
+    /// Schema v2 `g`-chord: when `g` was pressed, if a second key may finish
+    /// the chord (900 ms window, like the prototype).
+    pub chord_at: Option<std::time::Instant>,
     /// Which engine is running, shown in the rail footer.
     pub engine_label: &'static str,
     /// Last view state handed to the engine, so writes happen only on change.
@@ -306,6 +324,9 @@ impl AppState {
             page: Page::Overview,
             live_fullscreen: false,
             dragging_session: None,
+            inspector: true,
+            compare_sel: Vec::new(),
+            chord_at: None,
             sidebar_collapsed: snapshot.sidebar_collapsed,
             status_filter: "all".into(),
             project_filter: "all".into(),
@@ -953,6 +974,64 @@ args = []
     }
 
     #[test]
+    fn g_chords_map_to_the_v2_views() {
+        use eframe::egui::Key;
+        assert_eq!(super::chord_target(Key::S), Some(Page::Live));
+        assert_eq!(super::chord_target(Key::C), Some(Page::Compare));
+        assert_eq!(super::chord_target(Key::A), Some(Page::Agents));
+        assert_eq!(super::chord_target(Key::H), Some(Page::Activity));
+        assert_eq!(super::chord_target(Key::X), None);
+    }
+
+    #[test]
+    fn the_inspector_toggles_and_compare_selection_flips() {
+        let mut app = AppState::default();
+        assert!(app.inspector);
+        app.apply(Action::ToggleInspector);
+        assert!(!app.inspector);
+        app.apply(Action::ToggleInspector);
+        assert!(app.inspector);
+
+        let id = app.sessions()[0].id.clone();
+        assert!(
+            app.compare_sel.is_empty(),
+            "compare starts on its first open"
+        );
+        app.apply(Action::Go(Page::Compare));
+        assert_eq!(
+            app.compare_sel.len(),
+            3,
+            "the first three sessions preselect"
+        );
+        app.apply(Action::CompareToggle(id.clone()));
+        assert!(!app.compare_sel.contains(&id));
+        app.apply(Action::CompareToggle(id.clone()));
+        assert!(app.compare_sel.contains(&id));
+    }
+
+    #[test]
+    fn focus_steps_cycle_the_visible_panes() {
+        let mut app = AppState::default();
+        let project = app.projects()[0].id.clone();
+        app.apply(Action::GoLive(project));
+        let visible: Vec<String> = app
+            .live_sessions()
+            .iter()
+            .map(|session| session.id.clone())
+            .collect();
+        assert!(
+            visible.len() >= 2,
+            "the mock workspace seeds several sessions"
+        );
+        let first = visible[0].clone();
+        app.focused_tile = Some(first.clone());
+        app.apply(Action::FocusPaneStep(1));
+        assert_eq!(app.focused_tile.as_deref(), Some(visible[1].as_str()));
+        app.apply(Action::FocusPaneStep(-1));
+        assert_eq!(app.focused_tile.as_deref(), Some(first.as_str()));
+    }
+
+    #[test]
     fn live_engine_reports_what_it_cannot_do_yet() {
         let mut app = live_app();
         app.apply(Action::ToggleSetting("telemetry".into()));
@@ -962,6 +1041,17 @@ args = []
             .map(|toast| toast.message.clone())
             .unwrap_or_default();
         assert!(message.contains("Telemetry is not available"), "{message}");
+    }
+}
+
+/// Schema v2 `g`-chords: the second key of the chord picks the view.
+pub fn chord_target(key: eframe::egui::Key) -> Option<Page> {
+    match key {
+        eframe::egui::Key::S => Some(Page::Live),
+        eframe::egui::Key::C => Some(Page::Compare),
+        eframe::egui::Key::A => Some(Page::Agents),
+        eframe::egui::Key::H => Some(Page::Activity),
+        _ => None,
     }
 }
 

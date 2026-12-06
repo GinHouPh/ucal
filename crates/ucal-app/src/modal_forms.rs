@@ -646,7 +646,15 @@ pub fn body(
         }
         Modal::Help => {
             shortcut(ui, "Ctrl / Cmd + K", "Command palette");
-            shortcut(ui, "Ctrl / Cmd + L", "Live canvas");
+            shortcut(ui, "Ctrl / Cmd + L", "Sessions grid");
+            shortcut(
+                ui,
+                "g then s / c / a / h",
+                "Sessions / Compare / Agents / History",
+            );
+            shortcut(ui, "Alt + N", "New session");
+            shortcut(ui, "i", "Toggle session details panel");
+            shortcut(ui, "[ and ]", "Previous / next pane");
             shortcut(ui, "Enter / Esc", "Confirm / close dialog");
             shortcut(ui, "Click session card", "Focus session");
             shortcut(ui, "Ctrl / Cmd + Shift + C", "Copy terminal screen");

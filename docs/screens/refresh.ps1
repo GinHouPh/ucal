@@ -22,11 +22,12 @@ function Capture($page, $light, $out) {
     Copy-Item "$repo\artifacts\screens\$out" "$repo\docs\screens\$out" -Force
 }
 
+Capture "live"      $false "sessions.png"
+Capture "compare"   $false "compare.png"
 Capture "overview"  $false "overview.png"
-Capture "sessions"  $true  "sessions-light.png"
 Capture "settings"  $true  "settings-light.png"
 
 Remove-Item Env:UCAL_SHOT_PAGE -ErrorAction SilentlyContinue
 Remove-Item Env:UCAL_SHOT_LIGHT -ErrorAction SilentlyContinue
 Remove-Item Env:UCAL_ENGINE -ErrorAction SilentlyContinue
-Write-Output "docs/screens refreshed: overview.png, sessions-light.png, settings-light.png"
+Write-Output "docs/screens refreshed: sessions.png, compare.png, overview.png, settings-light.png"

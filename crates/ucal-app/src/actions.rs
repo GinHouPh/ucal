@@ -72,6 +72,13 @@ pub enum Action {
     SetProjectFilter(String),
     SetLiveProject(String),
     SetLayout(LayoutMode),
+    /// Toggle the right-hand session details panel (the `i` key).
+    ToggleInspector,
+    /// Add or remove a session from the Compare view selection.
+    CompareToggle(String),
+    /// Step the focused pane through the visible grid (`[` / `]`).
+    /// Positive steps forward, negative backward.
+    FocusPaneStep(i32),
     SetActivityType(String),
     SetActivityProject(String),
 }
@@ -80,7 +87,20 @@ impl AppState {
     pub fn apply(&mut self, action: Action) {
         let before = self.modal.as_ref().map(std::mem::discriminant);
         match action {
-            Action::Go(page) => self.page = page,
+            Action::Go(page) => {
+                self.page = page;
+                // The Compare view preselects the first three sessions on its
+                // first open, like the prototype's comparison set.
+                if page == Page::Compare && self.compare_sel.is_empty() {
+                    self.compare_sel = self
+                        .snapshot
+                        .sessions
+                        .iter()
+                        .take(3)
+                        .map(|session| session.id.clone())
+                        .collect();
+                }
+            }
             Action::OpenModal(modal) => self.modal = Some(modal),
             Action::CloseModal => self.modal = None,
             Action::ConfirmModal => self.confirm_modal(),
@@ -94,6 +114,29 @@ impl AppState {
                 if let Some(session) = self.session(&id) {
                     self.notify(format!("Focused {}", session.title));
                 }
+            }
+            Action::ToggleInspector => self.inspector = !self.inspector,
+            Action::CompareToggle(id) => {
+                if let Some(index) = self.compare_sel.iter().position(|sel| *sel == id) {
+                    self.compare_sel.remove(index);
+                } else {
+                    self.compare_sel.push(id.clone());
+                }
+            }
+            Action::FocusPaneStep(step) => {
+                let visible = self.live_sessions();
+                if visible.is_empty() {
+                    return;
+                }
+                let current = visible
+                    .iter()
+                    .position(|session| Some(session.id.as_str()) == self.focused_tile.as_deref())
+                    .unwrap_or(0);
+                let count = visible.len();
+                let next = (current as i32 + step).rem_euclid(count as i32) as usize;
+                let id = visible[next].id.clone();
+                self.focused_tile = Some(id.clone());
+                self.selected_session = id;
             }
             Action::GoLive(id) => {
                 if !id.is_empty() {

@@ -4,26 +4,25 @@ use crate::actions::Action;
 use crate::app::AppState;
 use crate::engine::{Activity, Session};
 use crate::theme::*;
-use crate::widgets::{agent_chip, badge, button, hline, progress, text, wrapped, BtnKind};
+use crate::widgets::{agent_chip, button, hline, progress, text, wrapped, BtnKind};
 use eframe::egui::{
     self, Align, Color32, Frame, Layout, Margin, Rect, Response, Sense, Stroke, Ui, UiBuilder, Vec2,
 };
 
-fn status_colors(status: crate::engine::SessionStatus) -> (Color32, Color32) {
+/// Schema v2 status colour per state (shape lives in []).
+pub fn status_color(status: crate::engine::SessionStatus) -> Color32 {
     use crate::engine::SessionStatus::*;
     match status {
-        Running => (GREEN(), GREEN_BG()),
-        // Idle: alive but quiet - a calmer blue-grey than Running's green.
-        Idle => (BADGE_DONE_TEXT(), BADGE_DONE_BG()),
-        Waiting => (AMBER(), AMBER_BG()),
-        Done | Exited | Interrupted => (BADGE_DONE_TEXT(), BADGE_DONE_BG()),
-        Error => (RED(), RED_BG()),
+        Running => GREEN(),
+        Waiting => AMBER(),
+        Idle => IDLE_C(),
+        Done | Exited | Interrupted => IDLE_C(),
+        Error => RED(),
     }
 }
 
 pub fn status_badge(ui: &mut Ui, status: crate::engine::SessionStatus) -> Response {
-    let (fg, bg) = status_colors(status);
-    badge(ui, status.label(), fg, bg)
+    crate::widgets::status_pill(ui, status)
 }
 
 /// `.session` card (Overview grid).
@@ -263,7 +262,9 @@ pub fn live_tile(
         stroke,
         egui::StrokeKind::Inside,
     );
-    let head_height = 34.0;
+    // Schema v2 pane header: 44px, two-line identity block (name over
+    // project-and-branch), status pill and actions on the right.
+    let head_height = 44.0;
     let foot_height = 24.0;
     let head = Rect::from_min_size(rect.min, Vec2::new(rect.width(), head_height));
     ui.painter().rect_filled(
@@ -284,13 +285,27 @@ pub fn live_tile(
     ui.scope_builder(UiBuilder::new().max_rect(head_inner), |ui| {
         ui.set_clip_rect(head_inner);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 7.0;
+            ui.spacing_mut().item_spacing.x = 9.0;
             if let Some(agent) = app.agent(&session.agent) {
                 agent_chip(ui, &agent.icon, agent.style.chip(), 24.0);
-                ui.spacing_mut().item_spacing.x = 7.0;
-                text(ui, agent.name.clone(), bold(11.0), TEXT());
+                ui.spacing_mut().item_spacing.x = 9.0;
+                let meta_width = (head_inner.width() - 24.0 - 9.0 - 170.0).max(60.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    text(ui, agent.name.clone(), semi(11.5), TEXT());
+                    let meta = crate::widgets::truncate_to_width(
+                        ui,
+                        &format!(
+                            "{} \u{2388} {}",
+                            app.project_name(&session.project),
+                            session.branch
+                        ),
+                        mono(9.0),
+                        meta_width,
+                    );
+                    text(ui, meta, mono(9.0), DIM());
+                });
             }
-            text(ui, session.branch.clone(), mono(9.0), DIM());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if maximized {
                     if app.live_fullscreen {

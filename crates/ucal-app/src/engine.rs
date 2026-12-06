@@ -82,14 +82,15 @@ impl SessionStatus {
     }
 
     pub fn label(self) -> &'static str {
+        // Schema v2 status labels (lowercase, fixed strings).
         match self {
-            Self::Running => "Running",
-            Self::Idle => "Idle",
-            Self::Waiting => "Needs input",
-            Self::Done => "Completed",
-            Self::Error => "Error",
-            Self::Exited => "Exited",
-            Self::Interrupted => "Interrupted",
+            Self::Running => "running",
+            Self::Idle => "idle",
+            Self::Waiting => "needs you",
+            Self::Done => "done",
+            Self::Error => "error",
+            Self::Exited => "exited",
+            Self::Interrupted => "stopped",
         }
     }
 

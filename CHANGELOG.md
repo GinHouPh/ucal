@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### The v2 interface (schema v2, `docs/design-schema-v2.md`)
+
+- New design language transcribed from `ucal-prototype.html`: amber accent
+  (#f2b84b) on teal-charcoal surfaces, warm-paper light theme, IBM Plex Mono
+  for every face (bundled, OFL-licensed), and the status vocabulary of
+  colour + shape - running pulses, waiting wears a halo, idle is hollow,
+  error is a diamond, finished states are a neutral dot.
+- New shell: a 46px top bar with view tabs (Sessions, Compare, Agents,
+  History, with `g`-chords), a layout switcher (1 / 2 / W / 4), the
+  command-palette trigger and icon toggles; a 262px sidebar listing projects
+  with their sessions and agents with quick launch; a 300px session
+  inspector (toggle with `i`) showing status, branch, worktree, uptime, exit
+  code, the activity timeline and export - and, where the prototype showed
+  per-file diffs, an explicit note that UCAL never reads terminal content;
+  a 24px status bar with shape-coded status counts.
+- New Compare view: pick two or more sessions, see status, branch, worktree,
+  uptime and exit code side by side. Diff-based ranking ("smallest passing
+  diff") is refused by name for the same reason.
+- New `Wide` pane layout (one large pane, two small) alongside the existing
+  presets; keyboard: `g` then `s/c/a/h` switches views, `i` toggles the
+  inspector, `[` / `]` cycle the focused pane, `?` lists shortcuts.
+
 ## 0.5.6 — 2026-12-05
 
 ### Added
