@@ -250,9 +250,15 @@ listed task.
 
 ## Phase F — Test infrastructure
 
-- [ ] **F1t (TST-4)** Status-detection fixtures from recorded real output (codex
+- [x] **F1t (TST-4)** Status-detection fixtures from recorded real output (codex
   transcripts on this machine; waiting-pattern fixtures per agent, false positives
   included).
+  Done: recorded_transcript_fixtures_drive_status_detection - a codex-shaped
+  transcript (styled banner, plan lines, spinner frames) with the approval
+  prompt split across two chunks (caught by the tail buffer), a claude-style
+  styled choice card, the accepted false positive (the pattern echoed back by
+  the shell still matches - a wrong badge, never wrong behaviour), and the
+  tail-trim forgetting a stale match after 4 KiB of unrelated output.
 - [x] **F2t (TST-5)** Hostile-input tests: escape-sequence bombs through the grid
   parser, hostile `agents.toml` entries (bad keys, wrong types) failing with named
   file/key while others load (also covers F1-1).

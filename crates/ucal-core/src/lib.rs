@@ -4920,6 +4920,68 @@ waiting_for_input = [""]
     }
 
     #[test]
+    fn recorded_transcript_fixtures_drive_status_detection() {
+        // Checklist TST-4: fixtures shaped like real agent transcripts, with
+        // the patterns embedded in styled, spinner-heavy output - and the
+        // false positives recorded next to them.
+        let start = Instant::now();
+        let mut tracker = SessionStatusTracker::new(
+            vec!["Approve this action?".into(), "Enter your choice:".into()],
+            start,
+        );
+        // A codex-style session: banner, styled plan lines, a spinner frame,
+        // then the approval prompt split across two output chunks - the tail
+        // buffer must still catch it.
+        let banner = "\x1b[1mOpenAI Codex\x1b[0m v2.3\r\n";
+        let plan = " \x1b[2m·\x1b[0m Reading src/lib.rs\r\n";
+        let spinner = "\x1b[1A⠋ thinking\x1b[1D";
+        assert_eq!(tracker.observe_output(banner, start), None);
+        assert_eq!(tracker.observe_output(plan, start), None);
+        assert_eq!(tracker.observe_output(spinner, start), None);
+        assert_eq!(
+            tracker.observe_output("Do you want to allow this? Approve ", start),
+            None,
+            "a split pattern is not a match yet"
+        );
+        assert_eq!(
+            tracker.observe_output("this action? [y/n]", start),
+            Some(SessionStatus::WaitingForInput),
+            "the tail buffer joins the chunks and matches"
+        );
+        // The user answers; the tracker returns to Running.
+        assert_eq!(tracker.input_sent(), Some(SessionStatus::Running));
+        // A claude-style session: the choice prompt inside a styled card.
+        assert_eq!(
+            tracker.observe_output(
+                "\x1b[36m╭─\x1b[0m Enter your choice: \x1b[32m1. Yes\x1b[0m\r\n",
+                start
+            ),
+            Some(SessionStatus::WaitingForInput),
+        );
+        assert_eq!(tracker.input_sent(), Some(SessionStatus::Running));
+
+        // False positives, recorded: the pattern text appearing inside
+        // unrelated output still matches - a wrong "needs you" badge is the
+        // accepted cost, never a wrong behaviour.
+        let echo = "you typed: echo \"Approve this action?\"\r\n";
+        assert_eq!(
+            tracker.observe_output(echo, start),
+            Some(SessionStatus::WaitingForInput),
+            "an echoed pattern is the known false positive"
+        );
+        // The tail buffer bounds the damage: after 4096+ characters of
+        // unrelated output the stale match is forgotten.
+        let filler = "x".repeat(5000);
+        assert_eq!(tracker.input_sent(), Some(SessionStatus::Running));
+        assert_eq!(
+            tracker.observe_output(&filler, start),
+            None,
+            "the tail trim forgets the stale match"
+        );
+        assert_eq!(tracker.status(), SessionStatus::Running);
+    }
+
+    #[test]
     fn unconfigured_waiting_text_does_not_change_session_status() {
         let now = Instant::now();
         let mut tracker = SessionStatusTracker::new(Vec::new(), now);
