@@ -121,10 +121,12 @@ jobs:
         run: cargo install cargo-llvm-cov --locked
       - name: Measure
         run: |
+          cargo llvm-cov --workspace --summary-only > /tmp/coverage.txt 2>&1
           echo "### Coverage (lines)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cargo llvm-cov --workspace --summary-only | tee /tmp/coverage.txt >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/coverage.txt >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/coverage.txt
 
   dependencies:
     name: dependency policy
