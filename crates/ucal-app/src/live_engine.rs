@@ -3582,7 +3582,8 @@ mod tests {
         let enter = b"main\x1b[?1049halt screen";
         let (mut engine, id) = engine_with_fixture("alt-screen-enter", enter);
         assert!(
-            pump_until(&mut engine, |engine| screen(engine, &id).contains("alt screen")),
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("alt screen")),
             "the fixture never rendered: {}",
             screen(&engine, &id)
         );
@@ -3596,7 +3597,8 @@ mod tests {
         let leave = b"\x1b[?1049lback on main";
         let (mut engine, id) = engine_with_fixture("alt-screen-leave", leave);
         assert!(
-            pump_until(&mut engine, |engine| screen(engine, &id).contains("back on main")),
+            pump_until(&mut engine, |engine| screen(engine, &id)
+                .contains("back on main")),
             "the fixture never rendered: {}",
             screen(&engine, &id)
         );
