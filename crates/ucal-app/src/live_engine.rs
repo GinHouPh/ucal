@@ -3576,6 +3576,172 @@ mod tests {
     }
 
     #[test]
+    fn a_flood_keeps_other_sessions_responsive() {
+        // Checklist NFR-11/D4: one session flooding megabytes of output
+        // must not starve the others or wedge the engine loop.
+        let dir = temp_dir("flood");
+        // 20 MB of noise: enough to exercise the pump, small enough for CI.
+        let chunk = b"the quick brown fox jumps over the lazy dog 0123456789\n";
+        let mut flood = Vec::with_capacity(20 * 1024 * 1024);
+        while flood.len() < 20 * 1024 * 1024 {
+            let take = chunk.len().min(20 * 1024 * 1024 - flood.len());
+            flood.extend_from_slice(&chunk[..take]);
+        }
+        let fixture_path = dir.join("flood.bin");
+        std::fs::write(&fixture_path, flood).unwrap();
+        let toml_path = fixture_path.to_string_lossy().replace('\\', "\\\\");
+        let config = if cfg!(windows) {
+            format!(
+                "[agents.flood]\nname = \"Flood\"\nexecutable = \"cmd.exe\"\nargs = [\"/c\", \"type\", \"{}\"]\n",
+                toml_path
+            )
+        } else {
+            format!(
+                "[agents.flood]\nname = \"Flood\"\nexecutable = \"sh\"\nargs = [\"-c\", \"cat {}\"]\n",
+                toml_path
+            )
+        };
+        // A second agent for the quiet session that watches the flood.
+        let config = config + &shell_agent_toml("shell", "Shell", None);
+        let mut engine = engine_with(&config);
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "flood".into(),
+            project: project.clone(),
+            profile: String::new(),
+            label: "flood".into(),
+        });
+        let EngineEvent::SessionCreated(flooded) = &events[0] else {
+            panic!("expected a session, got {events:?}");
+        };
+        let flooded = flooded.clone();
+        // A second, quiet session in the same folder: launched past the
+        // shared-folder gate on purpose.
+        let events = engine.dispatch(Command::LaunchAnyway {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "quiet".into(),
+        });
+        let EngineEvent::SessionCreated(quiet) = &events[0] else {
+            panic!("expected a session, got {events:?}");
+        };
+        let quiet = quiet.clone();
+        assert!(
+            pump_until(&mut engine, |engine| {
+                engine.snapshot().sessions.len() == 2
+                    && engine
+                        .snapshot()
+                        .sessions
+                        .iter()
+                        .all(|session| session.status.is_active())
+            }),
+            "the sessions never came up"
+        );
+        // While the flood is still pouring, the quiet session must echo.
+        engine.dispatch(Command::WriteInput {
+            session: quiet.clone(),
+            bytes: b"echo flood-survivor\r".to_vec(),
+        });
+        assert!(
+            (0..150).any(|_| {
+                std::thread::sleep(Duration::from_millis(40));
+                let echoed = screen(&engine, &quiet).contains("flood-survivor");
+                engine.last_tick = Instant::now() - Duration::from_millis(50);
+                engine.tick();
+                echoed
+            }),
+            "the quiet session never echoed during the flood: {}",
+            screen(&engine, &quiet)
+        );
+        // The engine loop still ticks and the flood session is alive.
+        assert!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .any(|session| session.id == flooded && session.status.is_active()),
+            "the flood session vanished"
+        );
+    }
+
+    #[test]
+    fn long_lines_and_rapid_resizes_do_not_panic() {
+        // Checklist NFR-12: a pathological line and a resize storm must be
+        // handled without panics and with sane content afterwards.
+        let line = "x".repeat(5000);
+        let contents = format!("{line}\r\nafter the long line\r\n");
+        let (mut engine, id) = engine_with_fixture("long-lines", contents.as_bytes());
+        assert!(pump_until(&mut engine, |engine| screen(engine, &id)
+            .contains("after the long line")));
+        // A live shell for the resize storm: the fixture agent's `type`
+        // exits after printing, so the storm targets an interactive session.
+        engine
+            .registry
+            .upsert_into(
+                "shell",
+                ucal_core::AgentDefinition {
+                    name: "Shell".into(),
+                    executable: shell_executable().into(),
+                    enabled: true,
+                    args: vec![],
+                    version_check: None,
+                    waiting_for_input: vec![],
+                    idle_after: None,
+                    env: std::collections::BTreeMap::new(),
+                    working_directory: None,
+                    readonly_args: Vec::new(),
+                },
+                &engine.registry_path,
+            )
+            .unwrap();
+        engine.reload_agents();
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::LaunchAnyway {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "resized".into(),
+        });
+        let EngineEvent::SessionCreated(live) = &events[0] else {
+            panic!("expected a session, got {events:?}");
+        };
+        let live = live.clone();
+        assert!(pump_until(&mut engine, |engine| {
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .any(|session| session.id == live && session.status.is_active())
+        }));
+        // Resize storm across the legal range.
+        for (rows, cols) in [
+            (24u16, 80u16),
+            (10, 40),
+            (50, 200),
+            (24, 80),
+            (5, 10),
+            (24, 80),
+        ] {
+            assert!(
+                engine.resize_terminal(&live, rows, cols),
+                "resize to {rows}x{cols} was refused"
+            );
+        }
+        engine.dispatch(Command::WriteInput {
+            session: live.clone(),
+            bytes: b"echo resized-ok\r".to_vec(),
+        });
+        assert!(
+            pump_until(&mut engine, |engine| {
+                screen(engine, &live).contains("resized-ok")
+            }),
+            "the session died under the resize storm: {}",
+            screen(&engine, &live)
+        );
+    }
+
+    #[test]
     fn the_alternate_screen_is_tracked_as_a_grid_mode() {
         // Checklist NFR-9: DECSET 1049 flips the tracked mode; DEC_RST 1049
         // flips it back.

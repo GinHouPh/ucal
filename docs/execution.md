@@ -190,9 +190,16 @@ listed task.
   tested. Alternate screen: TerminalModes.alternate_screen now tracks
   vt100's alternate_screen() through the snapshot, tested with DECSET/DEC_RST
   1049 fixtures (the_alternate_screen_is_tracked_as_a_grid_mode).
-- [ ] **D4 (NFR-11/12)** Flood test (`yes | head -c 50000000` style) keeps the UI
+- [x] **D4 (NFR-11/12)** Flood test (`yes | head -c 50000000` style) keeps the UI
   loop alive and other sessions responsive; long lines and rapid resizes do not
   panic. Automated where possible, manual remainder recorded.
+  Done, automated: a_flood_keeps_other_sessions_responsive floods one session
+  with 20 MB while a second session echoes mid-flood (the engine tick keeps
+  serving both); long_lines_and_rapid_resizes_do_not_panic pushes a 5000-char
+  line and storms resizes (24x80 -> 10x40 -> 50x200 -> ... -> 5x10) on a live
+  shell, ending with a working prompt. No manual remainder recorded: the
+  engine-level tests cover the loop; the UI frame stays driven by the same
+  tick.
 - [ ] **D5 (F3-1/NFR-4)** 10 concurrent sessions e2e: launch 10, assert all render
   and echo.
 
