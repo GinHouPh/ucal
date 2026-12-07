@@ -10,6 +10,8 @@ mod chrome;
 mod collections;
 mod engine;
 mod live_engine;
+#[cfg(test)]
+mod measurements;
 mod mock_engine;
 mod modal_forms;
 mod modals;

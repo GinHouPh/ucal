@@ -163,9 +163,16 @@ listed task.
 
 ## Phase D — Measurements and terminal fidelity
 
-- [ ] **D1 (NFR-1..5, F2-3, F3-1, F3-4, F5-3)** Measurement pass producing
+- [x] **D1 (NFR-1..5, F2-3, F3-1, F3-4, F5-3)** Measurement pass producing
   `docs/measurements.md`: cold start, launch overhead, memory with 10 sessions,
   keystroke-to-echo with 10 sessions, layout-save-on-change. Machine and OS recorded.
+  Done: `docs/measurements.md` on this machine (Win11, i5-1235U); committed
+  harness crates/ucal-app/src/measurements.rs (#[ignore]d release tests) for
+  launch overhead (26-30ms), memory with 10 sessions (13.4-13.7 MiB WS /
+  6.9-7.6 MiB private), keystroke-to-echo (41-47ms mean, bounded by the 33ms
+  poll tick), layout save on change (5-7ms per store write); cold start
+  measured externally on the packaged binary (111-181ms to first window,
+  both engines).
 - [ ] **D2 (NFR-6/7)** Rendering tests: ANSI 256-color and truecolor through the grid,
   wide characters and box drawing — asserted against expected cells.
 - [ ] **D3 (NFR-8/9)** Mouse reporting, bracketed paste, alternate screen: unit tests
