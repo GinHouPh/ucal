@@ -3533,6 +3533,154 @@ mod tests {
         let _ = agents_added;
     }
 
+    /// An engine whose agent `type`s or `cat`s a byte fixture, so ANSI
+    /// control bytes reach the parser without shell interference.
+    fn engine_with_fixture(tag: &str, contents: &[u8]) -> (LiveEngine, String) {
+        let dir = temp_dir(tag);
+        let fixture_path = dir.join("fixture.bin");
+        if cfg!(windows) {
+            // cmd's `type` decodes a UTF-16LE BOM and writes Unicode to the
+            // console; plain UTF-8 bytes come out mangled through the OEM
+            // codepage.
+            let mut utf16 = vec![0xFF, 0xFE];
+            for unit in String::from_utf8_lossy(contents).encode_utf16() {
+                utf16.extend_from_slice(&unit.to_le_bytes());
+            }
+            std::fs::write(&fixture_path, utf16).unwrap();
+        } else {
+            std::fs::write(&fixture_path, contents).unwrap();
+        }
+        let type_args = if cfg!(windows) {
+            r#"args = ["/c", "type", "{}"]"#.to_string()
+        } else {
+            r#"args = ["-c", "cat {}"]"#.to_string()
+        };
+        let toml_path = fixture_path.to_string_lossy().replace('\\', "\\\\");
+        let config = format!(
+            "[agents.fixture]\nname = \"Fixture\"\nexecutable = \"{}\"\n",
+            shell_executable()
+        ) + &type_args.replace("{}", &toml_path);
+        let mut engine = engine_with(&config);
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "fixture".into(),
+            project,
+            profile: String::new(),
+            label: tag.into(),
+        });
+        let EngineEvent::SessionCreated(id) = &events[0] else {
+            panic!("expected a session, got {events:?}");
+        };
+        (engine, id.clone())
+    }
+
+    #[test]
+    fn ansi_256_color_and_truecolor_reach_the_grid_cells() {
+        // Checklist NFR-6: indexed 256-colour and truecolor SGR sequences
+        // land as concrete RGB triples on the expected cells.
+        let contents =
+            b"\x1b[38;5;196mA\x1b[0m \x1b[38;2;12;184;255mB\x1b[0m \x1b[48;5;22mC\x1b[0m";
+        let (mut engine, id) = engine_with_fixture("ansi-color", contents);
+        assert!(
+            pump_until(&mut engine, |engine| {
+                screen(engine, &id).contains('A') && screen(engine, &id).contains('C')
+            }),
+            "the fixture never rendered: {}",
+            screen(&engine, &id)
+        );
+        let grid = engine.snapshot().terminal(&id).cloned().expect("a grid");
+        // Find the row carrying the fixture; the prompt noise sits above.
+        let row = (0..grid.rows)
+            .find(|row| {
+                (0..grid.cols).any(|col| grid.cell(*row, col).is_some_and(|cell| cell.text == "A"))
+            })
+            .expect("the fixture row");
+        let col_a = (0..grid.cols)
+            .find(|col| grid.cell(row, *col).is_some_and(|cell| cell.text == "A"))
+            .unwrap();
+        let col_b = (0..grid.cols)
+            .find(|col| grid.cell(row, *col).is_some_and(|cell| cell.text == "B"))
+            .unwrap();
+        let col_c = (0..grid.cols)
+            .find(|col| grid.cell(row, *col).is_some_and(|cell| cell.text == "C"))
+            .unwrap();
+        // 256-colour index 196: the colour cube red ramp, level 180. The
+        // xterm cube component is 0 for level 0, else 55 + 40 * level.
+        let level = 196u16.saturating_sub(16);
+        let component = |value: u16| -> u8 {
+            if value == 0 {
+                0
+            } else {
+                (55 + value * 40) as u8
+            }
+        };
+        assert_eq!(
+            grid.cell(row, col_a).unwrap().foreground,
+            Some([
+                component(level / 36),
+                component((level % 36) / 6),
+                component(level % 6)
+            ]),
+            "the indexed colour resolves through the 256-colour cube"
+        );
+        assert_eq!(
+            grid.cell(row, col_b).unwrap().foreground,
+            Some([12, 184, 255]),
+            "truecolor arrives as-is"
+        );
+        // 256-colour background index 22.
+        let level = 22u16.saturating_sub(16);
+        assert_eq!(
+            grid.cell(row, col_c).unwrap().background,
+            Some([
+                component(level / 36),
+                component((level % 36) / 6),
+                component(level % 6)
+            ]),
+            "background colours resolve too"
+        );
+    }
+
+    #[test]
+    fn wide_characters_and_box_drawing_render_cell_by_cell() {
+        // Checklist NFR-7: CJK wide characters occupy two cells with the
+        // follower empty, and box drawing lands as single cells.
+        let contents = "界线┌─┐│".as_bytes();
+        let (mut engine, id) = engine_with_fixture("wide-box", contents);
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id).contains('┌')),
+            "the fixture never rendered: {}",
+            screen(&engine, &id)
+        );
+        let grid = engine.snapshot().terminal(&id).cloned().expect("a grid");
+        let row = (0..grid.rows)
+            .find(|row| {
+                (0..grid.cols).any(|col| grid.cell(*row, col).is_some_and(|cell| cell.text == "界"))
+            })
+            .expect("the fixture row");
+        let col = (0..grid.cols)
+            .find(|col| grid.cell(row, *col).is_some_and(|cell| cell.text == "界"))
+            .unwrap();
+        // The wide character's follower cell is blank, so the layout keeps
+        // its two-column width.
+        let follower = grid.cell(row, col + 1).expect("the follower cell");
+        assert!(
+            follower.text == " " || follower.text.is_empty(),
+            "the wide character's follower holds {:?}",
+            follower.text
+        );
+        let line = (0..grid.cols)
+            .filter_map(|c| grid.cell(row, c))
+            .map(|cell| cell.text.clone())
+            .collect::<String>();
+        for glyph in ['┌', '─', '┐', '│'] {
+            assert!(
+                line.contains(glyph),
+                "box drawing glyph {glyph} missing from {line:?}"
+            );
+        }
+    }
+
     #[test]
     fn terminal_output_never_reaches_the_clipboard() {
         // Checklist SEC-7: OSC 52 (clipboard write), OSC 0 (title) and OSC 8

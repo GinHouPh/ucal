@@ -173,8 +173,14 @@ listed task.
   poll tick), layout save on change (5-7ms per store write); cold start
   measured externally on the packaged binary (111-181ms to first window,
   both engines).
-- [ ] **D2 (NFR-6/7)** Rendering tests: ANSI 256-color and truecolor through the grid,
-  wide characters and box drawing — asserted against expected cells.
+- [x] **D2 (NFR-6/7)** Rendering tests: ANSI 256-color and truecolor through the grid,
+  wide characters and box drawing - asserted against expected cells.
+  Done: ansi_256_color_and_truecolor_reach_the_grid_cells (SGR 38;5;196 -> cube
+  RGB on the cell, SGR 38;2 truecolor verbatim, SGR 48;5 background) and
+  wide_characters_and_box_drawing_render_cell_by_cell (CJK wide char occupies
+  two cells with a blank follower; box glyphs land cell by cell). The fixture
+  helper writes UTF-16LE on Windows because cmd's `type` mangles UTF-8 through
+  the OEM codepage.
 - [ ] **D3 (NFR-8/9)** Mouse reporting, bracketed paste, alternate screen: unit tests
   on the input translator and grid modes; Ctrl+C reaches the PTY as a byte, not the
   app clipboard.
