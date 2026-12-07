@@ -200,8 +200,12 @@ listed task.
   shell, ending with a working prompt. No manual remainder recorded: the
   engine-level tests cover the loop; the UI frame stays driven by the same
   tick.
-- [ ] **D5 (F3-1/NFR-4)** 10 concurrent sessions e2e: launch 10, assert all render
+- [x] **D5 (F3-1/NFR-4)** 10 concurrent sessions e2e: launch 10, assert all render
   and echo.
+  Done: ten_concurrent_sessions_all_render_and_echo launches ten live shell
+  sessions in the shared checkout, waits for all ten Running, echoes a unique
+  token into each and asserts every session echoed its own token without
+  cross-wiring (active_count == 10).
 
 ## Phase E — Docs, decisions, recorded gaps
 

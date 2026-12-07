@@ -3576,6 +3576,64 @@ mod tests {
     }
 
     #[test]
+    fn ten_concurrent_sessions_all_render_and_echo() {
+        // Checklist F3-1/NFR-4: ten live sessions at once, each rendering
+        // its banner and echoing its own token.
+        let mut engine = engine_at(&temp_dir("ten-sessions"));
+        let project = engine.snapshot().projects[0].id.clone();
+        let mut ids = Vec::new();
+        for index in 0..10 {
+            let command = if index == 0 {
+                Command::Launch {
+                    agent: "shell".into(),
+                    project: project.clone(),
+                    profile: String::new(),
+                    label: format!("session {index}"),
+                }
+            } else {
+                // Deliberately one shared checkout: that is the scenario
+                // the checklist describes.
+                Command::LaunchAnyway {
+                    agent: "shell".into(),
+                    project: project.clone(),
+                    profile: String::new(),
+                    label: format!("session {index}"),
+                }
+            };
+            let events = engine.dispatch(command);
+            let EngineEvent::SessionCreated(id) = &events[0] else {
+                panic!("session {index} never launched: {events:?}");
+            };
+            ids.push(id.clone());
+        }
+        assert!(pump_until(&mut engine, |engine| {
+            engine.snapshot().sessions.len() == 10
+                && engine
+                    .snapshot()
+                    .sessions
+                    .iter()
+                    .all(|session| session.status == SessionStatus::Running)
+        }));
+        // Every session echoes its own token; they must not cross wires.
+        for (index, id) in ids.iter().enumerate() {
+            engine.dispatch(Command::WriteInput {
+                session: id.clone(),
+                bytes: format!("echo token-{index}\r").into_bytes(),
+            });
+        }
+        for (index, id) in ids.iter().enumerate() {
+            let token = format!("token-{index}");
+            assert!(
+                pump_until(&mut engine, |engine| screen(engine, id).contains(&token)),
+                "session {index} never echoed {}: {}",
+                token,
+                screen(&engine, id)
+            );
+        }
+        assert_eq!(engine.snapshot().active_count(), 10);
+    }
+
+    #[test]
     fn a_flood_keeps_other_sessions_responsive() {
         // Checklist NFR-11/D4: one session flooding megabytes of output
         // must not starve the others or wedge the engine loop.
