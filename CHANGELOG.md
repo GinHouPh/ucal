@@ -15,6 +15,16 @@
   edge to edge (previously only a maximized tile could go fullscreen), with
   Esc or the tile button leaving it.
 
+## 0.6.2 - 2026-12-07
+
+- Manual status override (F4-4): the session details modal gains MARK AS
+  **Needs you / Running / Clear**. The override lives in the engine and wins
+  over detection (including the idle timer) until cleared; a real exit
+  clears it, restarting or deleting the session drops it, and unknown
+  sessions are refused.
+- CI: the workflow accepts `workflow_dispatch`, so a runner outage can be
+  retried without pushing.
+
 ## 0.6.1 - 2026-12-07
 
 The UCAL implementation review checklist is executed end to end (Phases
