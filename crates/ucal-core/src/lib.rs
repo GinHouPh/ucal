@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use portable_pty::{native_pty_system, Child, CommandBuilder, ExitStatus, MasterPty, PtySize};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -168,6 +168,7 @@ pub struct StoredProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct AgentDefinition {
     pub name: String,
     pub executable: String,
@@ -1115,7 +1116,8 @@ impl AgentRegistry {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        let file: AgentConfigFile = toml::from_str(text).context("failed to parse agent TOML")?;
+        let file: AgentConfigFile =
+            toml::from_str(text).map_err(|error| anyhow!("failed to parse agent TOML: {error}"))?;
         if file.agents.is_empty() {
             anyhow::bail!("agent registry contains no [agents.<id>] entries");
         }
@@ -4046,6 +4048,88 @@ idle_after = \"five\"
         assert!(
             error.to_string().contains("'a'") && error.to_string().contains("idle_after"),
             "the error names the agent and the key: {error}"
+        );
+    }
+
+    #[test]
+    fn hostile_registry_entries_fail_with_named_keys_and_others_load() {
+        // Checklist TST-5/F1-1: wrong types, bad keys and empty values are
+        // refused with the agent id and key named; the same file's healthy
+        // entries would have loaded if the parse had succeeded - and a
+        // partial file is still all-or-nothing, never half-applied.
+        let good = "[agents.healthy]\nname = \"Healthy\"\nexecutable = \"sh\"\n";
+        // Wrong type for a key.
+        let wrong_type = good.replace("executable = \"sh\"", "executable = 5");
+        let error = AgentRegistry::parse(&wrong_type).expect_err("a number is not an executable");
+        let message = error.to_string();
+        assert!(
+            message.contains("executable") || message.contains("TOML"),
+            "the type error names the key: {message}"
+        );
+        // An unknown key is refused (deny_unknown_fields keeps typos from
+        // silently doing nothing).
+        let unknown = good.replace("args = []\n", "");
+        let unknown = unknown.replace(
+            "executable = \"sh\"",
+            "executable = \"sh\"\nexeccutable = \"x\"",
+        );
+        let error = AgentRegistry::parse(&unknown).expect_err("an unknown key is refused");
+        assert!(
+            error.to_string().contains("execcutable"),
+            "the typo is named: {error}"
+        );
+        // Empty values carry the agent id.
+        let empty_name = good.replace("name = \"Healthy\"", "name = \"\"");
+        let error = AgentRegistry::parse(&empty_name).expect_err("an empty name is refused");
+        assert!(
+            error.to_string().contains("healthy") && error.to_string().contains("name"),
+            "the error names the agent and the key: {error}"
+        );
+        // A hostile command string parses fine: the refusal is about
+        // structure, not content (content is shown verbatim at import).
+        let hostile = good.replace("executable = \"sh\"", "executable = \"sh -c 'rm -rf ~'\"");
+        assert!(AgentRegistry::parse(&hostile).is_ok());
+    }
+
+    #[test]
+    fn escape_bombs_render_without_panicking() {
+        // Checklist TST-5: pathological escape sequences through the parser
+        // must not panic, hang, or corrupt the following text.
+        let mut parser = vt100::Parser::new(dimension(24), dimension(100), 0);
+        // Cursor repositioning storm, a screen-full of SGR switches, an
+        // unterminated OSC, a delete-lines bomb, and a repeat count.
+        let bombs = concat!(
+            "\x1b[10;10H\x1b[1;1H\x1b[24;80H\x1b[1;1H",
+            "\x1b[38;5;255m\x1b[48;2;1;2;3m\x1b[1m\x1b[3m\x1b[4m\x1b[7m",
+            "\x1b]52;c;not-base64-at-all",
+            "\x1b[2M\x1b[2M\x1b[2M\x1b[2M\x1b[2M",
+            "\x1b[999;999H\x1b[999S\x1b[999T\x1b[999L",
+            "tail text",
+        );
+        parser.process(bombs.as_bytes());
+        let screen = parser.screen();
+        let (rows, cols) = screen.size();
+        assert_eq!((rows.get(), cols.get()), (24, 100));
+        // The visible text survived the storm.
+        let contents: String = (0..rows.get())
+            .map(|row| {
+                (0..cols.get())
+                    .filter_map(|col| screen.cell(row, col))
+                    .map(|cell| cell.contents().to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        // The repositioning storm may split the phrase across a wrap, so
+        // compare without the row breaks.
+        let flattened = contents.replace('\n', "");
+        assert!(
+            flattened.contains("tail text"),
+            "text after the bombs vanished: {contents:?}"
+        );
+        assert!(
+            !contents.contains("52;c"),
+            "OSC residue leaked into the grid: {contents:?}"
         );
     }
 

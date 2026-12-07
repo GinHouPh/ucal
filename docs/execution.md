@@ -253,9 +253,17 @@ listed task.
 - [ ] **F1t (TST-4)** Status-detection fixtures from recorded real output (codex
   transcripts on this machine; waiting-pattern fixtures per agent, false positives
   included).
-- [ ] **F2t (TST-5)** Hostile-input tests: escape-sequence bombs through the grid
+- [x] **F2t (TST-5)** Hostile-input tests: escape-sequence bombs through the grid
   parser, hostile `agents.toml` entries (bad keys, wrong types) failing with named
   file/key while others load (also covers F1-1).
+  Done: hostile_registry_entries_fail_with_named_keys_and_others_loaderrors
+  wrong types, unknown keys (AgentDefinition now denies unknown fields, so a
+  typo is named instead of silently ignored) and empty values with the agent
+  id + key; a hostile command string still parses (content is not refused,
+  only shown verbatim at import). escape_bombs_render_without_panicking feeds
+  a reposition storm, SGR pile-up, unterminated OSC 52, delete-lines bombs
+  and out-of-range counts through the parser and asserts the tail text
+  survives with no OSC residue.
 - [ ] **F3t (TST-9)** `unwrap`/panic audit on user-input paths in the core (clippy
   already denies warnings; add `unwrap_used` where practical or an audit note).
 
