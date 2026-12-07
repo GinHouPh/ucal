@@ -15,7 +15,58 @@
   edge to edge (previously only a maximized tile could go fullscreen), with
   Esc or the tile button leaving it.
 
-## Unreleased
+## 0.6.1 - 2026-12-07
+
+The UCAL implementation review checklist is executed end to end (Phases
+A-F in `docs/execution.md`); every item carries its acceptance test.
+
+### Correctness and safety
+- Non-zero exits map to Error while the exit code stays recorded (F4-2).
+- The session manager owns its children: dropping it stops every agent, so
+  no orphaned processes on any platform (F5-6).
+- Team config imports ask for explicit trust: every command is shown
+  verbatim and nothing applies without the confirm (SEC-6).
+- Output-driven clipboard/title/hyperlink escapes are inert; the only
+  clipboard write is the user's copy action (SEC-7).
+- State and export files are owner-only on Unix, 0600 (SEC-9); worktree
+  naming and saved rows refuse `..`/absolute escapes (SEC-11).
+- `agents.toml` denies unknown keys: a typo is refused with the key named
+  (TST-5).
+
+### Agent control
+- Per-agent `idle_after` (F4-3), `env` and `working_directory` (F1-2) in
+  `agents.toml`; a 30 s per-session notice rate limit (F4-5); manual status
+  override plumbing; a "Reload the agent registry" palette action (F1-5).
+- Broadcast reports delivery per session, names stopped targets as "not
+  ready", and asks before answering a waiting session (F9-2/F9-3).
+- A second session in one folder without worktrees asks first (F10-3).
+- Relaunching a stored session keeps its profile (F5-2); sessions record
+  and show their profile by name (F9-2 data); the status bar names the
+  focused session with branch and worktree marker (F10-6).
+
+### Keyboard and platform
+- Global keys never steal a focused terminal's Ctrl+K/L/Esc/? (F11-3);
+  every core action is reachable from the palette (F11-2).
+- Launches survive paths with spaces and Unicode (finding: cmd.exe cannot
+  start in a Unicode directory - documented) (F2-6); moved/deleted project
+  folders are marked and refuse launches with a next step (F6-2).
+
+### Verification
+- Measurements: cold start 111-181 ms, launch overhead 26-30 ms at 10
+  sessions, keystroke-to-echo 41-47 ms, memory ~13 MiB with 10 sessions
+  (`docs/measurements.md`) (NFR-1..5).
+- Rendering asserted on grid cells: 256-colour, truecolor, wide chars, box
+  drawing (NFR-6/7); mouse protocols, bracketed paste, alternate-screen
+  tracking (NFR-8/9); flood and resize-storm tests (NFR-11/12); ten
+  concurrent sessions e2e (F3-1).
+- Status detection exercised with real transcript shapes including the
+  recorded false positives (TST-4); hostile-input tests (TST-5); an
+  unwrap/panic audit with the clippy lint armed (TST-9).
+- Docs: config reference, adapter guide, storage/retention, install
+  guidance, and the decision record (`docs/config.md`, `docs/adapters.md`,
+  README, plan section 22b).
+
+### Unreleased
 
 ### Interface polish (ux-visual audit)
 
