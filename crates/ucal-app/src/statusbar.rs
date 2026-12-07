@@ -56,12 +56,7 @@ pub fn status_bar(app: &mut AppState, ui: &mut Ui) {
     // Checklist UX-5/F10-6: the focused session is named in the status bar -
     // agent, branch and a worktree marker when the tile is isolated.
     if let Some(focused) = app.focused_session() {
-        text(
-            ui,
-            focused_readout(focused),
-            mono(11.0),
-            DIM(),
-        );
+        text(ui, focused_readout(focused), mono(11.0), DIM());
         ui.add_space(16.0);
     }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
