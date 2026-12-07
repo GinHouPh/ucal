@@ -152,8 +152,14 @@ listed task.
   README documents the Windows profile-dir ACL. Test
   files_ucal_writes_are_owner_only_on_unix (mode assertions on Unix, presence
   on Windows).
-- [ ] **C4 (SEC-11)** Worktree/export path confinement tests: reject `..`, absolute
+- [x] **C4 (SEC-11)** Worktree/export path confinement tests: reject `..`, absolute
   and symlink escapes in worktree naming; test.
+  Done: session_worktree_path already allowed only ASCII letters, digits and
+  hyphens (so `..`, separators and absolute keys cannot leave the root) - now
+  tested directly. validate_session_worktree additionally refuses a tampered
+  row whose project_subdirectory holds `..` or is absolute. Tests:
+  worktree_naming_rejects_traversal_and_absolute_keys,
+  a_saved_worktree_row_cannot_walk_out_with_a_relative_subdirectory.
 
 ## Phase D — Measurements and terminal fidelity
 

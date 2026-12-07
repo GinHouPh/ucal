@@ -101,6 +101,18 @@ pub fn validate_session_worktree(worktree: &SessionWorktree) -> Result<()> {
             "saved worktree was explicitly removed; refusing to fall back to the shared project"
         );
     }
+    // Checklist SEC-11: a tampered row must not walk out of the worktree
+    // with a relative path.
+    if let Some(subdirectory) = &worktree.project_subdirectory {
+        let hostile = Path::new(subdirectory)
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir));
+        if hostile {
+            anyhow::bail!(
+                "session worktree subdirectory escapes the worktree: {subdirectory}"
+            );
+        }
+    }
     let path = Path::new(&worktree.path);
     if !path.is_dir() {
         anyhow::bail!(
@@ -635,5 +647,80 @@ mod tests {
         assert!(Path::new(&worktree.path).is_dir());
         assert!(branch_exists(&repo, &worktree.branch));
         crate::remove_test_root(&root);
+    }
+}
+
+#[cfg(test)]
+mod confinement_tests {
+    use super::*;
+
+    #[test]
+    fn worktree_naming_rejects_traversal_and_absolute_keys() {
+        // Checklist SEC-11: `..`, absolute paths and separators cannot leave
+        // the worktree root through the session key.
+        let root = Path::new("/tmp/ucal-worktrees");
+        for hostile in [
+            "",
+            "..",
+            "../escape",
+            "a/../b",
+            "/absolute",
+            "a/b",
+            r"a\b",
+            ".",
+            "hidden.",
+        ] {
+            assert!(
+                session_worktree_path(root, hostile).is_err(),
+                "the hostile key {hostile:?} was accepted"
+            );
+        }
+        // A clean key stays inside the root, prefixed and flattened.
+        let path = session_worktree_path(root, "abc-123").unwrap();
+        assert_eq!(path, PathBuf::from("/tmp/ucal-worktrees/session-abc-123"));
+    }
+
+    #[test]
+    fn a_saved_worktree_row_cannot_walk_out_with_a_relative_subdirectory() {
+        // Checklist SEC-11: project_subdirectory from a tampered store row
+        // is refused when it contains `..` or is absolute.
+        let hostile = SessionWorktree {
+            path: std::env::temp_dir().to_string_lossy().to_string(),
+            branch: "ucal/session/x".into(),
+            project_subdirectory: Some("../..".into()),
+            removed: false,
+        };
+        let error = validate_session_worktree(&hostile)
+            .expect_err("a `..` subdirectory is refused");
+        assert!(
+            error.to_string().contains("escapes the worktree"),
+            "{error}"
+        );
+        let absolute = SessionWorktree {
+            path: std::env::temp_dir().to_string_lossy().to_string(),
+            branch: "ucal/session/x".into(),
+            project_subdirectory: Some("/etc".into()),
+            removed: false,
+        };
+        let error = validate_session_worktree(&absolute)
+            .expect_err("an absolute subdirectory is refused");
+        assert!(
+            error.to_string().contains("escapes the worktree"),
+            "{error}"
+        );
+        // A clean subdirectory passes the confinement check (the later git
+        // checks refuse a directory that is not a real worktree).
+        let clean = SessionWorktree {
+            path: std::env::temp_dir().to_string_lossy().to_string(),
+            branch: "ucal/session/x".into(),
+            project_subdirectory: Some("src".into()),
+            removed: false,
+        };
+        let error = validate_session_worktree(&clean)
+            .expect_err("a non-worktree directory is still refused by the git checks");
+        assert!(
+            !error.to_string().contains("escapes the worktree"),
+            "the clean subdirectory is not the refusal: {error}"
+        );
     }
 }
