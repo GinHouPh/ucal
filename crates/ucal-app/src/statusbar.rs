@@ -8,6 +8,18 @@ use crate::theme::*;
 use crate::widgets::{status_dot, text};
 use eframe::egui::{self, Align, Layout, Sense, Ui, Vec2};
 
+/// Checklist UX-5/F10-6: the focused session's agent, branch and worktree
+/// marker. The branch already carries the worktree branch name; the marker
+/// says the tile is isolated without printing a full path.
+pub fn focused_readout(focused: &crate::engine::Session) -> String {
+    let marker = if focused.worktree.is_some() {
+        " · worktree"
+    } else {
+        ""
+    };
+    format!("{} · ⎇ {}{}", focused.agent, focused.branch, marker)
+}
+
 /// `.sbar`: shape-coded status counts, shortcut hints, session count.
 pub fn status_bar(app: &mut AppState, ui: &mut Ui) {
     ui.spacing_mut().item_spacing.x = 16.0;
@@ -41,6 +53,17 @@ pub fn status_bar(app: &mut AppState, ui: &mut Ui) {
             );
         });
     }
+    // Checklist UX-5/F10-6: the focused session is named in the status bar -
+    // agent, branch and a worktree marker when the tile is isolated.
+    if let Some(focused) = app.focused_session() {
+        text(
+            ui,
+            focused_readout(focused),
+            mono(11.0),
+            DIM(),
+        );
+        ui.add_space(16.0);
+    }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.add_space(12.0);
         text(
@@ -54,4 +77,42 @@ pub fn status_bar(app: &mut AppState, ui: &mut Ui) {
             DIM(),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_bar_names_the_focused_session() {
+        // Checklist UX-5/F10-6: agent, branch and a worktree marker.
+        let mut session = crate::engine::Session {
+            id: "s1".into(),
+            read_only: false,
+            transcript_hit: false,
+            exit_code: None,
+            agent: "claude".into(),
+            project: "p1".into(),
+            title: "claude in proj".into(),
+            desc: String::new(),
+            status: crate::engine::SessionStatus::Running,
+            branch: "feature-x".into(),
+            elapsed: String::new(),
+            progress: 0,
+            started: String::new(),
+            detail: String::new(),
+            worktree: None,
+        };
+        assert_eq!(
+            focused_readout(&session),
+            "claude · ⎇ feature-x",
+            "no worktree, no marker"
+        );
+        session.worktree = Some("C:/wt/session-1".into());
+        assert_eq!(
+            focused_readout(&session),
+            "claude · ⎇ feature-x · worktree",
+            "the marker names isolation, not the path"
+        );
+    }
 }

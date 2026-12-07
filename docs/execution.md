@@ -108,8 +108,12 @@ listed task.
   profile. Test relaunching_a_stored_session_keeps_its_profile: same agent,
   same label, the profile's extra argv in the launch detail, a new live
   session id; interrupted restore rows keep their relaunch test.
-- [ ] **B14 (UX-5/F10-6)** Status bar gains the focused session's agent name, branch
+- [x] **B14 (UX-5/F10-6)** Status bar gains the focused session's agent name, branch
   and worktree indicator.
+  Done: focused_readout("agent · ⎇ branch[ · worktree]") renders between the
+  status counts and the session count; the marker says isolation without
+  printing the worktree path (the branch name already carries it). Test
+  the_status_bar_names_the_focused_session.
 - [ ] **B15 (F9-2 data)** Session records its profile (column exists: `profile_id`);
   show it in the session details modal.
 
