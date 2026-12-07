@@ -230,11 +230,18 @@ pub struct TeamProfile {
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 struct TeamConfigFile {
+    /// Checklist F14-2: the exporter stamps the version; the importer only
+    /// reads the one version it knows how to apply.
+    #[serde(default)]
+    schema_version: Option<u64>,
     #[serde(default)]
     agents: HashMap<String, AgentDefinition>,
     #[serde(default)]
     profiles: HashMap<String, TeamProfile>,
 }
+
+/// The only team-config schema this build understands.
+pub const TEAM_CONFIG_SCHEMA_VERSION: u64 = 1;
 
 /// Renders the shareable team config: every registry agent and every stored
 /// profile, with environment variable *names* but never their values.
@@ -243,6 +250,7 @@ pub fn render_team_config(
     profiles: &[StoredProfile],
 ) -> Result<String> {
     let file = TeamConfigFile {
+        schema_version: Some(TEAM_CONFIG_SCHEMA_VERSION),
         agents: agents.iter().cloned().collect(),
         profiles: profiles
             .iter()
@@ -1055,6 +1063,16 @@ pub type TeamConfig = (Vec<(String, AgentDefinition)>, Vec<(String, TeamProfile)
 /// Parses a shareable team config into agents and profiles.
 pub fn parse_team_config(text: &str) -> Result<TeamConfig> {
     let file: TeamConfigFile = toml::from_str(text).context("failed to read the team config")?;
+    // Checklist F14-2: a future schema must not be half-applied.
+    match file.schema_version {
+        None => anyhow::bail!(
+            "team config has no schema_version; this build reads schema_version = {TEAM_CONFIG_SCHEMA_VERSION}"
+        ),
+        Some(version) if version == TEAM_CONFIG_SCHEMA_VERSION => {}
+        Some(version) => anyhow::bail!(
+            "team config schema_version {version} is newer than this build reads ({TEAM_CONFIG_SCHEMA_VERSION}); update UCAL"
+        ),
+    }
     let mut agents: Vec<_> = file.agents.into_iter().collect();
     agents.sort_by(|left, right| left.0.cmp(&right.0));
     let mut profiles: Vec<_> = file.profiles.into_iter().collect();

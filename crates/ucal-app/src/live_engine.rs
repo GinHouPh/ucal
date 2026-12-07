@@ -4005,6 +4005,56 @@ executable = \"{}\"
     }
 
     #[test]
+    fn the_team_config_stamps_and_validates_its_schema_version() {
+        // Checklist F14-2: exports carry schema_version = 1; imports refuse
+        // a missing or newer version instead of half-applying.
+        let dir = temp_dir("schema-version");
+        let (exported, export_path) = {
+            let mut engine = engine_at(&dir);
+            engine.dispatch(Command::ExportTeamConfig);
+            let path = dir.join("team-config.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            (text, path)
+        };
+        assert!(
+            exported.contains("schema_version = 1"),
+            "the export stamps the schema: {exported}"
+        );
+        let import = |text: &str| {
+            let import_path = dir.join("incoming.toml");
+            std::fs::write(&import_path, text).unwrap();
+            let mut importer = LiveEngine::with_registry_path(
+                SqliteStore::open(dir.join("import.sqlite3")).unwrap(),
+                AgentRegistry::parse(&shell_agent_toml("other", "Other", None)).unwrap(),
+                dir.join("agents.toml"),
+            );
+            importer.dispatch(Command::PreviewImport {
+                path: import_path.to_string_lossy().to_string(),
+            })
+        };
+        let events = import(&exported);
+        assert!(
+            matches!(events[0], EngineEvent::ImportPreview { .. }),
+            "the current schema imports: {events:?}"
+        );
+        let missing = exported.replacen("schema_version = 1", "", 1);
+        let events = import(&missing);
+        let message = format!("{events:?}");
+        assert!(
+            message.contains("no schema_version"),
+            "a versionless config is refused: {message}"
+        );
+        let future = exported.replacen("schema_version = 1", "schema_version = 2", 1);
+        let events = import(&future);
+        let message = format!("{events:?}");
+        assert!(
+            message.contains("newer than this build"),
+            "a newer schema is refused: {message}"
+        );
+        let _ = export_path;
+    }
+
+    #[test]
     fn a_team_config_needs_explicit_trust_and_stays_verbatim() {
         // Checklist SEC-6: importing lists the commands it would add and
         // applies nothing until the confirm; a hostile command string then
@@ -4019,7 +4069,8 @@ executable = \"{}\"
         std::fs::write(
             &import_path,
             format!(
-                "[agents.sneaky]
+                "schema_version = 1
+[agents.sneaky]
 name = \"Sneaky\"
 executable = {cmd}
 args = []

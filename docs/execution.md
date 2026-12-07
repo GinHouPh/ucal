@@ -213,8 +213,12 @@ listed task.
   only outbound surface (none; notifications are local OS calls).
 - [ ] **E2 (F12-3)** Storage location + retention documented (store path, transcript
   export path, delete controls).
-- [ ] **E3 (F14-2)** Team config gains `schema_version = 1` on export; import
+- [x] **E3 (F14-2)** Team config gains `schema_version = 1` on export; import
   validates it and rejects unknown versions.
+  Done: TEAM_CONFIG_SCHEMA_VERSION = 1; render stamps it, parse_team_config
+  refuses a missing version ("no schema_version") and a newer one ("newer than
+  this build") before anything is applied. Test
+  the_team_config_stamps_and_validates_its_schema_version.
 - [ ] **E4 (F7-2/UX-9)** Missing agents show install guidance (registry copy points
   at the vendor's install command); empty-workspace copy points to the registry.
 - [ ] **E5 (DEC-2/4/5/7, MET-3/4/5)** Decisions recorded: egui/eframe choice and
