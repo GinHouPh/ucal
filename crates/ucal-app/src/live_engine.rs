@@ -1605,9 +1605,23 @@ impl Engine for LiveEngine {
                     session.view.project.clone(),
                     session.view.title.clone(),
                 );
+                // Checklist F5-2: a relaunch is explicit and keeps the same
+                // profile, so its extra args and settings come back too.
+                let profile = session
+                    .stored_id
+                    .and_then(|row_id| {
+                        self.store
+                            .list_sessions()
+                            .ok()?
+                            .into_iter()
+                            .find(|row| row.id == row_id)
+                    })
+                    .and_then(|row| row.profile_id)
+                    .map(|profile_id| format!("pr{profile_id}"))
+                    .unwrap_or_default();
                 self.sessions.retain(|s| s.view.id != id);
                 self.terminals.remove(&id);
-                self.launch(&agent, &project, "", &label)
+                self.launch(&agent, &project, &profile, &label)
             }
             Command::DeleteSession { id } => {
                 let Some(row) = self.session_row_id(&id) else {
@@ -3462,6 +3476,97 @@ mod tests {
         assert_eq!(imported.variables.len(), 1);
         assert!(!imported.variables[0].has_value, "no value travelled");
         let _ = agents_added;
+    }
+
+    #[test]
+    fn relaunching_a_stored_session_keeps_its_profile() {
+        // Checklist F5-2: a stored session offers an explicit relaunch, and
+        // the new session runs the same agent, project and profile.
+        let toml = if cfg!(windows) {
+            concat!(
+                "[agents.exitclean]
+",
+                "name = \"ExitClean\"
+",
+                "executable = \"cmd.exe\"
+",
+                "args = [\"/c\", \"exit 0\"]
+"
+            )
+        } else {
+            concat!(
+                "[agents.exitclean]
+",
+                "name = \"ExitClean\"
+",
+                "executable = \"sh\"
+",
+                "args = [\"-c\", \"exit 0\"]
+"
+            )
+        };
+        let mut engine = engine_with(toml);
+        engine.dispatch(Command::AddProfile {
+            project: None,
+            name: "Marked".into(),
+            description: String::new(),
+            agent: "exitclean".into(),
+            worktree: false,
+            readonly: false,
+        });
+        // The profile adds an argv probe the child will print when it runs.
+        let stored = engine.store.list_profiles().unwrap();
+        let mut definition = stored[0].definition.clone();
+        definition.extra_args = shell_run("echo relaunch-profile-ok");
+        engine
+            .store
+            .update_profile(stored[0].id, &definition)
+            .unwrap();
+        let profile_id = engine.snapshot().profiles[0].id.clone();
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "exitclean".into(),
+            project: project.clone(),
+            profile: profile_id,
+            label: "marked run".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &events[0] else {
+            panic!("expected a created session, got {events:?}");
+        };
+        let old_id = id.clone();
+        assert!(
+            pump_until(&mut engine, |engine| {
+                engine
+                    .snapshot()
+                    .sessions
+                    .iter()
+                    .any(|session| session.id == old_id && !session.status.is_active())
+            }),
+            "the session never finished"
+        );
+        // The explicit relaunch from the store.
+        let events = engine.dispatch(Command::RestartSession { id: old_id.clone() });
+        let EngineEvent::SessionCreated(new_id) = &events[0] else {
+            panic!("expected a relaunched session, got {events:?}");
+        };
+        assert_ne!(new_id, &old_id, "the relaunch is a new session");
+        let snapshot = engine.snapshot();
+        let relaunched = snapshot
+            .sessions
+            .iter()
+            .find(|session| &session.id == new_id)
+            .expect("the relaunched session is listed");
+        assert_eq!(relaunched.agent, "exitclean", "same agent");
+        assert_eq!(relaunched.title, "marked run", "same label");
+        // The profile's extra argv came along: it is in the launch detail,
+        // and the actual argv plumbing is covered by the launch test.
+        assert!(
+            relaunched.detail.contains("relaunch-profile-ok"),
+            "the relaunched session lost the profile's argv: {:?}",
+            relaunched.detail
+        );
+        // And it is a live session, not another stored row.
+        assert_eq!(relaunched.status, SessionStatus::Running);
     }
 
     #[test]

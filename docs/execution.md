@@ -99,9 +99,15 @@ listed task.
   project name and the next step; editing the path (existing ProjectEdit
   dialog) clears the mark. Test
   a_missing_project_folder_is_marked_and_launch_refuses.
-- [ ] **B13 (F5-2)** Stored sessions offer an explicit relaunch (sessions page /
+- [x] **B13 (F5-2)** Stored sessions offer an explicit relaunch (sessions page /
   details modal); test that relaunching creates a new session with the same
   agent/project/profile.
+  Done: the sessions-page row and the details modal already expose Restart for
+  inactive sessions (StopOrRestart -> RestartSession); the engine now recovers
+  the stored row's profile_id and relaunches with it instead of dropping the
+  profile. Test relaunching_a_stored_session_keeps_its_profile: same agent,
+  same label, the profile's extra argv in the launch detail, a new live
+  session id; interrupted restore rows keep their relaunch test.
 - [ ] **B14 (UX-5/F10-6)** Status bar gains the focused session's agent name, branch
   and worktree indicator.
 - [ ] **B15 (F9-2 data)** Session records its profile (column exists: `profile_id`);
