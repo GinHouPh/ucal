@@ -143,9 +143,15 @@ listed task.
   asserts none of the payload, the URL, the title or any OSC residue renders
   (vt100 0.18 ignores OSC; the grid carries nothing). The only clipboard write
   in the app is ctx.copy_text under the user's Ctrl+Shift+C copy action.
-- [ ] **C3 (SEC-9)** State/export files readable only by the current user: on Unix,
+- [x] **C3 (SEC-9)** State/export files readable only by the current user: on Unix,
   create the store and export files with 0600; on Windows rely on the profile-dir
   ACL and document it; test the Unix mode.
+  Done: write_private (0600 on Unix, plain write elsewhere) backs the registry
+  write, the SQLite store open path, the transcript export and the activity
+  export; restrict_to_owner also tightens files created by other means.
+  README documents the Windows profile-dir ACL. Test
+  files_ucal_writes_are_owner_only_on_unix (mode assertions on Unix, presence
+  on Windows).
 - [ ] **C4 (SEC-11)** Worktree/export path confinement tests: reject `..`, absolute
   and symlink escapes in worktree naming; test.
 

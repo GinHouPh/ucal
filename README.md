@@ -157,5 +157,10 @@ UCAL does not. There is no telemetry, no update check, no crash reporting, and
 terminal content is never read, stored anywhere but the local store, or sent
 anywhere.
 
+State and export files (the SQLite store, `agents.toml`, transcript and
+activity exports) are created owner-only on Unix (`0600`); on Windows they sit
+under the user profile directory, whose default ACL already restricts them to
+the current user.
+
 Secrets never touch SQLite, `agents.toml`, logs or notifications. Agents run
 with your own permissions; UCAL never escalates them.

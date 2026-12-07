@@ -721,7 +721,7 @@ impl LiveEngine {
             })
             .collect();
         let path = dir.join(format!("{name}.txt"));
-        match std::fs::write(&path, &text) {
+        match ucal_core::write_private(&path, text.as_bytes()) {
             Ok(()) => vec![EngineEvent::TranscriptSaved(path.display().to_string())],
             Err(error) => vec![EngineEvent::Error(format!(
                 "Transcript export failed: {error}"
@@ -2007,7 +2007,7 @@ impl Engine for LiveEngine {
                     json.push('\n');
                 }
                 json.push(']');
-                match std::fs::write(&self.export_path, json) {
+                match ucal_core::write_private(&self.export_path, json.as_bytes()) {
                     Ok(()) => vec![EngineEvent::Toast(format!(
                         "Exported {} activity event(s).",
                         self.activities.len()

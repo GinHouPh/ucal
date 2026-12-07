@@ -25,6 +25,43 @@ pub const SESSION_IDLE_THRESHOLD: Duration = Duration::from_secs(5);
 /// Parses a human duration for config keys (`idle_after = "5s"`): accepts
 /// `250ms`, `5s`, `2m`. Bare numbers are seconds. Returns None when the text
 /// is not a duration, so the registry can name the offending key.
+/// Checklist SEC-9: files UCAL writes hold transcripts, the session store
+/// and agent commands - on Unix they are created 0600 so only the current
+/// user reads them. Windows relies on the profile directory's ACL (the
+/// default `%LOCALAPPDATA%` user-only ACL); documented in the README.
+pub fn restrict_to_owner(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_mode(0o600);
+        std::fs::set_permissions(path, permissions)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Write `contents` and restrict the file to its owner on Unix.
+pub fn write_private(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?
+            .write_all(contents)
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, contents)
+}
+
 pub fn parse_duration(text: &str) -> Option<Duration> {
     let text = text.trim();
     let (number, unit) = text.split_at(
@@ -1208,8 +1245,9 @@ impl AgentRegistry {
             std::fs::create_dir_all(parent)?;
         }
         let temporary = path.with_extension("toml.tmp");
-        std::fs::write(&temporary, text)?;
+        write_private(&temporary, text.as_bytes())?;
         std::fs::rename(&temporary, path)?;
+        restrict_to_owner(path).ok();
         Ok(())
     }
 
@@ -1602,7 +1640,9 @@ impl SqliteStore {
     }
 
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
-        let connection = Connection::open(path)?;
+        let connection = Connection::open(&path)?;
+        // SEC-9: the store holds commands and transcripts.
+        restrict_to_owner(path.as_ref()).ok();
         connection.execute_batch(
             "PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS app_state (
@@ -3986,6 +4026,75 @@ idle_after = \"five\"
             error.to_string().contains("'a'") && error.to_string().contains("idle_after"),
             "the error names the agent and the key: {error}"
         );
+    }
+
+    #[test]
+    fn files_ucal_writes_are_owner_only_on_unix() {
+        // Checklist SEC-9: the store, the registry and private exports carry
+        // commands and transcripts; on Unix they are 0600.
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-sec9-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A written registry file.
+        let registry_path = dir.join("agents.toml");
+        let mut registry = AgentRegistry::parse(
+            "[agents.a]
+name = \"A\"
+executable = \"sh\"
+",
+        )
+        .unwrap();
+        registry
+            .upsert_into(
+                "b",
+                AgentDefinition {
+                    name: "B".into(),
+                    executable: "sh".into(),
+                    enabled: true,
+                    args: vec![],
+                    version_check: None,
+                    waiting_for_input: vec![],
+                    idle_after: None,
+                    env: BTreeMap::new(),
+                    working_directory: None,
+                    readonly_args: Vec::new(),
+                },
+                &registry_path,
+            )
+            .unwrap();
+        // An export-shaped file through the same helper.
+        let export = dir.join("activity.json");
+        write_private(&export, b"[]").unwrap();
+        // The SQLite store.
+        let store_path = dir.join("store.sqlite3");
+        SqliteStore::open(&store_path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for file in [registry_path, export, store_path] {
+                let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert_eq!(
+                    mode & 0o077,
+                    0,
+                    "{file:?} must be owner-only, mode was {mode:o}"
+                );
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            // On Windows the profile directory's ACL covers these files; the
+            // helper is a no-op and the files exist.
+            for file in [registry_path, export, store_path] {
+                assert!(file.exists(), "{file:?} was written");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
