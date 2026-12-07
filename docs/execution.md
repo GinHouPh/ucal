@@ -264,8 +264,15 @@ listed task.
   a reposition storm, SGR pile-up, unterminated OSC 52, delete-lines bombs
   and out-of-range counts through the parser and asserts the tail text
   survives with no OSC residue.
-- [ ] **F3t (TST-9)** `unwrap`/panic audit on user-input paths in the core (clippy
+- [x] **F3t (TST-9)** `unwrap`/panic audit on user-input paths in the core (clippy
   already denies warnings; add `unwrap_used` where practical or an audit note).
+  Done: ucal-core sets clippy unwrap_used/expect_used to warn (Cargo.toml
+  [lints]); the audit found exactly six lib uses, each now carrying an inline
+  allow with its reason - one `.expect` on a proven invariant (max(1) is never
+  zero) and five mutex `lock().unwrap()`s that only fire after a thread
+  panicked while holding the lock. No panic!/unreachable!/todo! on user-input
+  paths. Test modules carry module-level allows so the lint guards the lib,
+  not tests.
 
 ## Phase G — Deferred with recorded reason (update plan §23 as they land)
 

@@ -362,6 +362,11 @@ fn git_compatible_path(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "tests may unwrap; the lint guards the lib, not tests"
+)]
+#[allow(clippy::expect_used, reason = "tests may expect")]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -652,6 +657,11 @@ mod tests {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "tests may unwrap; the lint guards the lib, not tests"
+)]
+#[allow(clippy::expect_used, reason = "tests may expect")]
 mod confinement_tests {
     use super::*;
 
@@ -717,6 +727,10 @@ mod confinement_tests {
             project_subdirectory: Some("src".into()),
             removed: false,
         };
+        #[allow(
+            clippy::expect_used,
+            reason = "asserting the refusal kind, not panicking"
+        )]
         let error = validate_session_worktree(&clean)
             .expect_err("a non-worktree directory is still refused by the git checks");
         assert!(

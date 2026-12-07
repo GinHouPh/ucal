@@ -18,3 +18,9 @@ zeroize = "1.8"
 
 [dev-dependencies]
 
+[lints.clippy]
+# Checklist TST-9: no silent unwrap on user-input paths. Every remaining
+# one carries an inline allow with its reason (see the audit note in
+# docs/execution.md).
+unwrap_used = "warn"
+expect_used = "warn"

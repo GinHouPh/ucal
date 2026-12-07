@@ -1570,6 +1570,7 @@ fn validate_profile_args(args: &[String]) -> Result<()> {
 
 /// A non-zero terminal dimension, which is what `vt100` 0.18 requires.
 fn dimension(value: u16) -> std::num::NonZeroU16 {
+    #[allow(clippy::expect_used, reason = "max(1) is never zero: proven invariant")]
     std::num::NonZeroU16::new(value.max(1)).expect("max(1) is never zero")
 }
 
@@ -3546,6 +3547,10 @@ impl PtySession {
     }
 
     pub fn write(&self, bytes: &[u8]) -> Result<()> {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "mutex poisoning only after a panic while holding the lock"
+        )]
         let mut slot = self.writer.lock().unwrap();
         let writer = slot.as_mut().context("PTY writer is no longer available")?;
         writer.write_all(bytes)?;
@@ -3554,6 +3559,10 @@ impl PtySession {
     }
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "mutex poisoning only after a panic while holding the lock"
+        )]
         let master = self.master.lock().unwrap();
         master
             .resize(PtySize {
@@ -3576,6 +3585,10 @@ impl PtySession {
         match self.events.try_recv() {
             Ok(event) => Ok(Some(event)),
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => {
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "mutex poisoning only after a panic while holding the lock"
+                )]
                 let mut slot = self.child.lock().unwrap();
                 let Some(child) = slot.as_mut() else {
                     return Ok(None);
@@ -3594,6 +3607,10 @@ impl PtySession {
     }
 
     pub fn stop(&self) -> Result<()> {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "mutex poisoning only after a panic while holding the lock"
+        )]
         let mut slot = self.child.lock().unwrap();
         if let Some(child) = slot.as_mut() {
             child.kill()?;
@@ -3604,6 +3621,10 @@ impl PtySession {
     /// The OS process id of the child, while it runs. Powers the "is it gone"
     /// cleanup check and any future UI pid display.
     pub fn child_pid(&self) -> Option<u32> {
+        #[allow(
+            clippy::unwrap_used,
+            reason = "mutex poisoning only after a panic while holding the lock"
+        )]
         let slot = self.child.lock().unwrap();
         slot.as_ref().and_then(|child| child.process_id())
     }
@@ -3623,6 +3644,11 @@ fn remove_test_root(root: &std::path::Path) {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "tests may unwrap; the lint guards the lib, not tests"
+)]
+#[allow(clippy::expect_used, reason = "tests may expect")]
 mod tests {
     use super::*;
 
