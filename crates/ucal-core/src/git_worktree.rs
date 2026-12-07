@@ -104,13 +104,14 @@ pub fn validate_session_worktree(worktree: &SessionWorktree) -> Result<()> {
     // Checklist SEC-11: a tampered row must not walk out of the worktree
     // with a relative path.
     if let Some(subdirectory) = &worktree.project_subdirectory {
-        let hostile = Path::new(subdirectory)
-            .components()
-            .any(|component| matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir));
+        let hostile = Path::new(subdirectory).components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::RootDir
+            )
+        });
         if hostile {
-            anyhow::bail!(
-                "session worktree subdirectory escapes the worktree: {subdirectory}"
-            );
+            anyhow::bail!("session worktree subdirectory escapes the worktree: {subdirectory}");
         }
     }
     let path = Path::new(&worktree.path);
@@ -690,8 +691,8 @@ mod confinement_tests {
             project_subdirectory: Some("../..".into()),
             removed: false,
         };
-        let error = validate_session_worktree(&hostile)
-            .expect_err("a `..` subdirectory is refused");
+        let error =
+            validate_session_worktree(&hostile).expect_err("a `..` subdirectory is refused");
         assert!(
             error.to_string().contains("escapes the worktree"),
             "{error}"
@@ -702,8 +703,8 @@ mod confinement_tests {
             project_subdirectory: Some("/etc".into()),
             removed: false,
         };
-        let error = validate_session_worktree(&absolute)
-            .expect_err("an absolute subdirectory is refused");
+        let error =
+            validate_session_worktree(&absolute).expect_err("an absolute subdirectory is refused");
         assert!(
             error.to_string().contains("escapes the worktree"),
             "{error}"
