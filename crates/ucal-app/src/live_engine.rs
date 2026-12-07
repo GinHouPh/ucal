@@ -2684,10 +2684,7 @@ mod tests {
     /// A TOML basic string with quotes and backslashes escaped.
     fn toml_string(value: &str) -> String {
         let bs = 92u8 as char;
-        format!(
-            "\"{}\"",
-            value.replace(bs, "\\").replace('"', "\\\"")
-        )
+        format!("\"{}\"", value.replace(bs, "\\").replace('"', "\\\""))
     }
 
     /// A TOML basic string for a path value (forward slashes are valid).
@@ -3572,7 +3569,10 @@ agent = \"sneaky\"
         let events = importer.dispatch(Command::PreviewImport {
             path: import_path.to_string_lossy().to_string(),
         });
-        let EngineEvent::ImportPreview { agents, profiles, .. } = &events[0] else {
+        let EngineEvent::ImportPreview {
+            agents, profiles, ..
+        } = &events[0]
+        else {
             panic!("expected an import preview, got {events:?}");
         };
         assert_eq!(
@@ -3582,7 +3582,11 @@ agent = \"sneaky\"
         );
         assert_eq!(profiles, &["Odd name".to_string()]);
         assert!(
-            importer.snapshot().agents.iter().all(|agent| agent.id != "sneaky"),
+            importer
+                .snapshot()
+                .agents
+                .iter()
+                .all(|agent| agent.id != "sneaky"),
             "nothing was applied before the confirm"
         );
         assert!(
@@ -3597,18 +3601,18 @@ agent = \"sneaky\"
             path: import_path.to_string_lossy().to_string(),
         });
         assert!(matches!(events[0], EngineEvent::Toast(_)), "{events:?}");
-        let written =
-            std::fs::read_to_string(dir.join("agents.toml")).unwrap();
+        let written = std::fs::read_to_string(dir.join("agents.toml")).unwrap();
         assert!(
             written.contains(hostile),
             "the command survives verbatim into agents.toml: {written}"
         );
+        assert!(!written.contains("&&calc"), "no re-interpretation happened");
         assert!(
-            !written.contains("&&calc"),
-            "no re-interpretation happened"
-        );
-        assert!(
-            importer.snapshot().agents.iter().any(|agent| agent.id == "sneaky"),
+            importer
+                .snapshot()
+                .agents
+                .iter()
+                .any(|agent| agent.id == "sneaky"),
             "the trusted import applied the agent"
         );
     }

@@ -467,7 +467,9 @@ pub fn body(
                 ),
             );
         }
-        Modal::ConfirmImport { agents, profiles, .. } => {
+        Modal::ConfirmImport {
+            agents, profiles, ..
+        } => {
             hint(
                 ui,
                 "Imported agents run arbitrary programs. Check every command below; nothing is added until you confirm.",
