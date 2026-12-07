@@ -3095,6 +3095,8 @@ pub struct TerminalSnapshot {
     pub cursor_col: u16,
     pub application_cursor: bool,
     pub bracketed_paste: bool,
+    /// Whether the screen is on the alternate buffer (checklist NFR-9).
+    pub alternate_screen: bool,
     pub mouse_mode: TerminalMouseMode,
     pub mouse_encoding: TerminalMouseEncoding,
     pub cells: Vec<Vec<TerminalCell>>,
@@ -3382,6 +3384,7 @@ impl SessionManager {
             cursor_col,
             application_cursor: screen.application_cursor(),
             bracketed_paste: screen.bracketed_paste(),
+            alternate_screen: screen.alternate_screen(),
             mouse_mode: match screen.mouse_protocol_mode() {
                 vt100::MouseProtocolMode::None => TerminalMouseMode::None,
                 vt100::MouseProtocolMode::Press => TerminalMouseMode::Press,

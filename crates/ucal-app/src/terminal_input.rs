@@ -699,6 +699,63 @@ mod tests {
     }
 
     #[test]
+    fn mouse_reports_follow_the_active_protocol() {
+        // Checklist NFR-8: mouse reporting only runs when the agent asked
+        // for it, and the bytes follow the negotiated encoding.
+        let surface = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(800.0, 400.0));
+        let click = [egui::Event::PointerButton {
+            pos: egui::Pos2::new(55.0, 35.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }];
+        let input = |modes: TerminalModes| MouseInput {
+            events: &click,
+            surface,
+            rows: 24,
+            cols: 80,
+            advance: 10.0,
+            line_height: 20.0,
+            modes,
+            current_modifiers: egui::Modifiers::NONE,
+            pointer_position: None,
+            buttons_down: 0,
+            wheel_remainder: 0.0,
+        };
+        // No mouse protocol: the click is the app's business, not the PTY's.
+        let none = translate_mouse(input(TerminalModes::default()));
+        assert!(
+            none.reports.is_empty(),
+            "a click reported without a protocol: {:?}",
+            none.reports
+        );
+        // Press mode + SGR: a press report at the clicked cell, 1-based.
+        let sgr = translate_mouse(input(TerminalModes {
+            mouse: MouseMode::Press,
+            mouse_encoding: MouseEncoding::Sgr,
+            ..TerminalModes::default()
+        }));
+        assert_eq!(
+            sgr.reports,
+            vec![b"[<0;6;2M".to_vec()],
+            "the SGR press report carries button, 1-based cell: {:?}",
+            sgr.reports
+        );
+        // Default (X10) encoding: byte-encoded, +32 offset.
+        let x10 = translate_mouse(input(TerminalModes {
+            mouse: MouseMode::Press,
+            mouse_encoding: MouseEncoding::Default,
+            ..TerminalModes::default()
+        }));
+        assert_eq!(
+            x10.reports,
+            vec![vec![0x1b, b'[', b'M', 0x20, 0x26, 0x22]],
+            "the X10 report offsets by 32: {:?}",
+            x10.reports
+        );
+    }
+
+    #[test]
     fn paste_wraps_only_when_bracketed_paste_is_active() {
         let events = [Event::Paste("ls -la".into())];
         let plain = translate(&events, TerminalModes::default(), Modifiers::NONE);

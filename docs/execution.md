@@ -181,9 +181,15 @@ listed task.
   two cells with a blank follower; box glyphs land cell by cell). The fixture
   helper writes UTF-16LE on Windows because cmd's `type` mangles UTF-8 through
   the OEM codepage.
-- [ ] **D3 (NFR-8/9)** Mouse reporting, bracketed paste, alternate screen: unit tests
+- [x] **D3 (NFR-8/9)** Mouse reporting, bracketed paste, alternate screen: unit tests
   on the input translator and grid modes; Ctrl+C reaches the PTY as a byte, not the
   app clipboard.
+  Done: mouse_reports_follow_the_active_protocol (no protocol -> no reports;
+  Press+SGR -> ESC[<0;6;2M; X10 -> byte-encoded +32); paste wrapping
+  on/off and Ctrl+C -> byte 0x03 (Ctrl+Shift+C -> copy) were already unit
+  tested. Alternate screen: TerminalModes.alternate_screen now tracks
+  vt100's alternate_screen() through the snapshot, tested with DECSET/DEC_RST
+  1049 fixtures (the_alternate_screen_is_tracked_as_a_grid_mode).
 - [ ] **D4 (NFR-11/12)** Flood test (`yes | head -c 50000000` style) keeps the UI
   loop alive and other sessions responsive; long lines and rapid resizes do not
   panic. Automated where possible, manual remainder recorded.

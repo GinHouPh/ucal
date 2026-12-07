@@ -2594,6 +2594,7 @@ fn grid_from(snapshot: &TerminalSnapshot) -> TerminalGrid {
     grid.modes = TerminalModes {
         application_cursor: snapshot.application_cursor,
         bracketed_paste: snapshot.bracketed_paste,
+        alternate_screen: snapshot.alternate_screen,
         mouse: match snapshot.mouse_mode {
             TerminalMouseMode::None => MouseMode::None,
             TerminalMouseMode::Press => MouseMode::Press,
@@ -3572,6 +3573,40 @@ mod tests {
             panic!("expected a session, got {events:?}");
         };
         (engine, id.clone())
+    }
+
+    #[test]
+    fn the_alternate_screen_is_tracked_as_a_grid_mode() {
+        // Checklist NFR-9: DECSET 1049 flips the tracked mode; DEC_RST 1049
+        // flips it back.
+        let enter = b"main\x1b[?1049halt screen";
+        let (mut engine, id) = engine_with_fixture("alt-screen-enter", enter);
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id).contains("alt screen")),
+            "the fixture never rendered: {}",
+            screen(&engine, &id)
+        );
+        assert!(
+            engine
+                .snapshot()
+                .terminal(&id)
+                .is_some_and(|grid| grid.modes.alternate_screen),
+            "entering the alternate screen did not flip the mode"
+        );
+        let leave = b"\x1b[?1049lback on main";
+        let (mut engine, id) = engine_with_fixture("alt-screen-leave", leave);
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, &id).contains("back on main")),
+            "the fixture never rendered: {}",
+            screen(&engine, &id)
+        );
+        assert!(
+            engine
+                .snapshot()
+                .terminal(&id)
+                .is_some_and(|grid| !grid.modes.alternate_screen),
+            "leaving the alternate screen did not clear the mode"
+        );
     }
 
     #[test]

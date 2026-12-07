@@ -296,6 +296,8 @@ pub enum MouseEncoding {
 pub struct TerminalModes {
     pub application_cursor: bool,
     pub bracketed_paste: bool,
+    /// The agent switched to the alternate screen buffer (NFR-9).
+    pub alternate_screen: bool,
     pub mouse: MouseMode,
     pub mouse_encoding: MouseEncoding,
 }
