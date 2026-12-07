@@ -313,8 +313,15 @@ listed task.
   unsigned zips, stated in the release notes.
 - [ ] **G5 [D]** (RSK-3 full) CI cannot install the real vendor CLIs; the Windows job
   runs the scripted-fake e2e suite instead (documented).
-- [ ] **G6 [D]** (TST-8) Coverage tooling not added yet (tarpaulin/llvm-cov in CI is
+- [x] **G6 [D]** (TST-8) Coverage tooling not added yet (tarpaulin/llvm-cov in CI is
   a follow-up).
+  Done: a `coverage` CI job (ubuntu, cargo-llvm-cov) writes the per-file
+  summary into the job summary on every push - no external coverage service,
+  in line with the no-telemetry stance. First measurement: ucal-core lib.rs
+  92.13% lines, git_worktree.rs 92.67%, live_engine.rs 91.09%; the 0% files
+  are the pure-paint UI modules (widgets/cards/pages/modals/theme/chrome),
+  which only execute inside the egui frame loop and are covered by the
+  screenshot-audit discipline instead.
 - [ ] **G7 [D]** (TST-12) Real installers/uninstallers — zips ship today; an MSI/.deb
   packaging pass is a follow-up.
 - [ ] **G8 [D]** (MET-1/UX-16) Timed new-user usability run — requires a human.

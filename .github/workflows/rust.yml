@@ -98,6 +98,34 @@ jobs:
           generate_release_notes: true
           files: dist/ucal-*
 
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - name: Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             libgtk-3-dev             libxkbcommon-dev             libxcb-render0-dev             libxcb-shape0-dev             libxcb-xfixes0-dev             libwayland-dev             libgl1-mesa-dev             libdbus-1-dev             pkg-config
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ubuntu-latest
+      # Checklist TST-8/G6: measure and record coverage on every push. The
+      # report goes to the job summary; no external coverage service, in
+      # line with UCAL's no-telemetry stance.
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --locked
+      - name: Measure
+        run: |
+          echo "### Coverage (lines)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov --workspace --summary-only | tee /tmp/coverage.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
   dependencies:
     name: dependency policy
     runs-on: ubuntu-latest
