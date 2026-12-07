@@ -124,10 +124,17 @@ listed task.
 
 ## Phase C — Security
 
-- [ ] **C1 (SEC-6)** Imported/shared config needs explicit trust: the import dialog
+- [x] **C1 (SEC-6)** Imported/shared config needs explicit trust: the import dialog
   lists the agents and commands it will add and requires a confirm click; test that
   a hostile command string survives verbatim into config (no shell interpolation,
   see SEC-5 test) and never runs without the confirm.
+  Done: Command::PreviewImport parses without applying and returns the new
+  agents with their executable strings verbatim; the import dialog's confirm
+  now opens Modal::ConfirmImport listing every command (title "Trust this
+  config?", button "Trust and import"), and only that confirm dispatches
+  ImportTeamConfig. Test a_team_config_needs_explicit_trust_and_stays_verbatim:
+  a hostile command lands verbatim in agents.toml after the confirm, and
+  nothing is written or applied before it.
 - [ ] **C2 (SEC-7)** OSC 52 / title / hyperlink escapes: verify the terminal never
   writes the clipboard from output (the app renders only; clipboard writes happen
   solely through the user's copy action) — test with an OSC 52 fixture.

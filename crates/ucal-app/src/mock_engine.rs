@@ -248,6 +248,9 @@ impl Engine for MockEngine {
                 let _ = profile;
                 self.launch(&agent, &project, &label)
             }
+            Command::PreviewImport { .. } => vec![EngineEvent::Error(
+                "Team config import needs the live engine and its registry file.".into(),
+            )],
             Command::ReloadRegistry => vec![EngineEvent::Toast(
                 "The mock registry is always current.".into(),
             )],

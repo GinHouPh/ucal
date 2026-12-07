@@ -467,6 +467,18 @@ pub fn body(
                 ),
             );
         }
+        Modal::ConfirmImport { agents, profiles, .. } => {
+            hint(
+                ui,
+                "Imported agents run arbitrary programs. Check every command below; nothing is added until you confirm.",
+            );
+            for (id, command) in agents {
+                detail(ui, id, command, false);
+            }
+            if !profiles.is_empty() {
+                detail(ui, "profiles", &profiles.join(", "), false);
+            }
+        }
         Modal::ConfirmDelete { session } => {
             let title = app
                 .session(session)

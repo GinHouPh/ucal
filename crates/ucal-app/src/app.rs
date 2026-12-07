@@ -182,6 +182,13 @@ pub enum Modal {
         label: String,
         directory: String,
     },
+    /// A team config parsed but not applied: the commands are shown and an
+    /// explicit confirm applies them (checklist SEC-6).
+    ConfirmImport {
+        path: String,
+        agents: Vec<(String, String)>,
+        profiles: Vec<String>,
+    },
     ConfirmDelete {
         session: String,
     },
@@ -245,6 +252,7 @@ impl Modal {
             Self::ConfirmStop { .. } => "Stop this session?",
             Self::ConfirmBroadcast { .. } => "Broadcast into waiting sessions?",
             Self::ConfirmSharedFolder { .. } => "Share the folder?",
+            Self::ConfirmImport { .. } => "Trust this config?",
             Self::ConfirmDelete { .. } => "Remove this session?",
             Self::ConfirmRemoveProject { .. } => "Remove this project?",
             Self::ConfirmCleanup { .. } => "Remove the worktree?",
@@ -269,6 +277,7 @@ impl Modal {
             Self::ConfirmStop { .. } => "Stop session",
             Self::ConfirmBroadcast { .. } => "Send broadcast",
             Self::ConfirmSharedFolder { .. } => "Launch anyway",
+            Self::ConfirmImport { .. } => "Trust and import",
             Self::ConfirmDelete { .. } => "Remove session",
             Self::ConfirmRemoveProject { .. } => "Remove project",
             Self::ConfirmCleanup { .. } => "Remove worktree",
@@ -707,6 +716,8 @@ impl AppState {
             // F10-3: the launch was held back; swap the dialog for the
             // shared-folder confirm so confirming re-sends the same launch.
             EngineEvent::ConfirmSharedFolder { .. } => {}
+            // SEC-6: the import preview is routed where the dialog opened.
+            EngineEvent::ImportPreview { .. } => {}
             EngineEvent::SessionCreated(id) => self.selected_session = id.clone(),
             EngineEvent::ProjectCreated(id) => self.selected_project = id.clone(),
             EngineEvent::ProjectRemoved(id) => {

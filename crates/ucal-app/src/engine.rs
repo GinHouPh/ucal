@@ -644,6 +644,11 @@ pub enum Command {
     /// Re-read agents.toml from disk (checklist F1-5). Hot reload is not
     /// planned; this is the documented manual step.
     ReloadRegistry,
+    /// Read and parse a team config without applying it; the reply carries
+    /// the agents and commands it would add, for the trust dialog (SEC-6).
+    PreviewImport {
+        path: String,
+    },
     QuickLaunch {
         agent: String,
         project: String,
@@ -790,6 +795,13 @@ pub enum EngineEvent {
     /// Command::LaunchAnyway with the same parameters.
     ConfirmSharedFolder {
         directory: String,
+    },
+    /// A team config was parsed but not applied; the UI shows what it would
+    /// add and asks for explicit trust (checklist SEC-6).
+    ImportPreview {
+        path: String,
+        agents: Vec<(String, String)>,
+        profiles: Vec<String>,
     },
 }
 

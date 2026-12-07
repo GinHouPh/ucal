@@ -620,9 +620,28 @@ impl AppState {
                 });
             }
             Modal::ImportTeamConfig { path } => {
-                self.dispatch(Command::ImportTeamConfig {
+                // Checklist SEC-6: the path alone never applies anything; the
+                // parsed commands come back for the trust dialog.
+                let events = self.dispatch(Command::PreviewImport {
                     path: path.trim().to_string(),
                 });
+                if let Some(EngineEvent::ImportPreview {
+                    path,
+                    agents,
+                    profiles,
+                }) = events
+                    .iter()
+                    .find(|event| matches!(event, EngineEvent::ImportPreview { .. }))
+                {
+                    self.modal = Some(Modal::ConfirmImport {
+                        path: path.clone(),
+                        agents: agents.clone(),
+                        profiles: profiles.clone(),
+                    });
+                }
+            }
+            Modal::ConfirmImport { path, .. } => {
+                self.dispatch(Command::ImportTeamConfig { path: path.clone() });
             }
             Modal::Palette { .. } => {} // the palette runs its own selection
             Modal::ConfirmStop { session } => {
