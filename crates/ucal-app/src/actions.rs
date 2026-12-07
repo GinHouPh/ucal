@@ -34,6 +34,12 @@ pub enum Action {
     ImportTeamConfig,
     /// Re-read agents.toml from disk (checklist F1-5).
     ReloadRegistry,
+    /// Set or clear a session's manual status override (checklist F4-4).
+    /// `None` clears it so detection wins again.
+    SetStatusOverride {
+        id: String,
+        status: Option<SessionStatus>,
+    },
     CleanupWorktree(String),
     CleanupWorktrees,
     ClearActivityFilters,
@@ -198,6 +204,9 @@ impl AppState {
             }
             Action::ReloadRegistry => {
                 self.dispatch(Command::ReloadRegistry);
+            }
+            Action::SetStatusOverride { id, status } => {
+                self.dispatch(Command::SetStatusOverride { id, status });
             }
             Action::LaunchAgent => self.modal = Some(self.launch_modal()),
             Action::Maximize(id) => {

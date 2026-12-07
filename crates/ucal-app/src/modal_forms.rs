@@ -402,6 +402,27 @@ pub fn body(
                     detail(ui, "Worktree", worktree, false);
                 }
                 detail(ui, "Activity summary", &found.detail, false);
+                // Checklist F4-4: a manual override the user sets here wins
+                // over detection until cleared. Exits clear it.
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    text(ui, "MARK AS", mono(9.0), DIM());
+                    for (label, override_status) in [
+                        ("Needs you", Some(crate::engine::SessionStatus::Waiting)),
+                        ("Running", Some(crate::engine::SessionStatus::Running)),
+                        ("Clear", None),
+                    ] {
+                        if crate::widgets::button(ui, label, crate::widgets::BtnKind::Mini)
+                            .clicked()
+                        {
+                            actions.push(crate::actions::Action::SetStatusOverride {
+                                id: found.id.clone(),
+                                status: override_status,
+                            });
+                        }
+                    }
+                });
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;

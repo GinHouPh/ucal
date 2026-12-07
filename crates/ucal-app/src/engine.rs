@@ -646,6 +646,12 @@ pub enum Command {
     /// Re-read agents.toml from disk (checklist F1-5). Hot reload is not
     /// planned; this is the documented manual step.
     ReloadRegistry,
+    /// A manual status override the user set in the details modal (checklist
+    /// F4-4). It wins over detection until cleared with `None`.
+    SetStatusOverride {
+        id: String,
+        status: Option<SessionStatus>,
+    },
     /// Read and parse a team config without applying it; the reply carries
     /// the agents and commands it would add, for the trust dialog (SEC-6).
     PreviewImport {

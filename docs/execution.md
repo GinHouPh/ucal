@@ -47,27 +47,49 @@ listed task.
   the launch; tests: parse_duration_reads_config_friendly_units,
   the_tracker_uses_its_configured_idle_threshold,
   idle_after_is_validated_and_named_in_the_error.
-- [ ] **B2 (F4-4)** Manual status override: a per-session override the user sets
+- [x] **B2 (F4-4)** Manual status override: a per-session override the user sets
   (session details modal), held in the live engine, winning over detection until
   cleared. Unit-tested.
-- [ ] **B3 (F4-5)** Notification rate-limit: same session+kind suppressed within a
+  Done: Command::SetStatusOverride keeps the override in the engine
+  (status_override map); the details modal gains MARK AS Needs you / Running /
+  Clear. The override wins over detection (including the idle timer) until
+  cleared; a real exit clears it (a stopped process is reality, not opinion);
+  restarting or deleting the session drops it; unknown sessions are refused.
+  Test a_manual_status_override_wins_until_cleared_or_exited.
+- [x] **B3 (F4-5)** Notification rate-limit: same session+kind suppressed within a
   window; test. (Desktop-notification click-to-focus stays deferred: notify-rust on
-  Windows exposes no click action — recorded.)
+  Windows exposes no click action — recorded as G1.)
+  Done: Notice carries (session, kind); notice_rate_limit suppresses repeats
+  for 30s per session+kind, applied to desktop toasts, sound cues and in-app
+  notices alike; test repeated_notices_for_one_session_are_rate_limited.
 - [x] **B4 (F9-2)** Broadcast delivery results per session (sent / not ready / failed),
   surfaced after the send; test with one live + one stopped target.
   Done: the send tracks sent and failed per session by title; an explicit
   target that is not running is reported as "not ready" instead of silently
   dropped; the toast and activity entry name the missed sessions. Test
   a_broadcast_reports_its_delivery_per_session (one live, one stopped).
-- [ ] **B5 (F9-3)** Broadcasting to a session that is waiting for input asks first
+- [x] **B5 (F9-3)** Broadcasting to a session that is waiting for input asks first
   (confirm modal naming the sessions); test.
-- [ ] **B6 (F10-3)** Launching two sessions into one folder without worktrees warns
+  Done: Modal::ConfirmBroadcast names the waiting sessions; confirming sends;
+  running-only targets send straight away. Test
+  broadcasting_into_a_waiting_session_asks_first.
+- [x] **B6 (F10-3)** Launching two sessions into one folder without worktrees warns
   (confirm dialog); test.
-- [ ] **B7 (F11-2)** Keyboard reachability: layout presets, restart, close and export
+  Done: the engine holds the launch and returns ConfirmSharedFolder; the app
+  swaps the dialog for Modal::ConfirmSharedFolder; confirming sends
+  Command::LaunchAnyway. Worktree profiles never trigger the gate. Test
+  a_second_session_in_one_folder_warns_then_launches_on_confirm.
+- [x] **B7 (F11-2)** Keyboard reachability: layout presets, restart, close and export
   become palette entries; document the shortcut list. Check Ctrl+C/D/Z/R and arrows
   are never consumed globally (ties to B8).
-- [ ] **B8 (F11-3)** Global keys must not fire while a terminal is focused (Esc and
+  Done: palette entries for every layout preset, stop-or-restart, transcript
+  export and broadcast; the Help modal lists the chords. B8's audit covers
+  the key-consumption half. Test every_core_action_is_in_the_palette.
+- [x] **B8 (F11-3)** Global keys must not fire while a terminal is focused (Esc and
   the g-chords already guard; audit every global consume) — test the guard.
+  Done: Ctrl+K/L, chords, ?, [/], Alt+N sit behind the typing guard; Esc
+  routes through route_escape (fullscreen > dialog > focused terminal keeps
+  it). Test esc_leaves_focused_terminals_alone_but_exits_fullscreen.
 - [x] **B9 (F1-2)** Per-agent `env` and `working_directory` in `AgentDefinition`,
   applied at spawn; config test.
   Done: `env = { NAME = "value" }` (BTreeMap, profile variables override) and

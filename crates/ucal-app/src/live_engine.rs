@@ -44,6 +44,8 @@ pub struct LiveEngine {
     pending_notices: Vec<Notice>,
     /// Last time a notice went out per (session, kind) - the rate limiter.
     last_notified: HashMap<(String, &'static str), Instant>,
+    /// Manual status overrides per session id (checklist F4-4).
+    status_override: HashMap<String, SessionStatus>,
     /// Scroll position per session view id (`0` is the live screen).
     scroll: HashMap<String, usize>,
     /// Which declared variables the keychain currently holds. Reading the
@@ -131,6 +133,7 @@ impl LiveEngine {
             export_path: std::path::PathBuf::from("ucal-activity.json"),
             pending_notices: Vec::new(),
             last_notified: HashMap::new(),
+            status_override: HashMap::new(),
             scroll: HashMap::new(),
             secret_presence: HashMap::new(),
             toasts: std::sync::Arc::new(crate::toasts::SystemToasts),
@@ -990,7 +993,14 @@ impl LiveEngine {
             let Some(status) = self.manager.status(session.core_id) else {
                 continue;
             };
-            let mapped = map_status(status);
+            let mut mapped = map_status(status);
+            // F4-4: the manual override wins over detection until cleared -
+            // but a real exit is reality, not opinion, and clears it.
+            if matches!(status, CoreStatus::Exited(_)) {
+                self.status_override.remove(&session.view.id);
+            } else if let Some(overridden) = self.status_override.get(&session.view.id) {
+                mapped = *overridden;
+            }
             // Edge-triggered: a notice is for the transition, not the state.
             if mapped != session.view.status {
                 match mapped {
@@ -1558,6 +1568,21 @@ impl Engine for LiveEngine {
             Command::ExportTeamConfig => self.export_team_config(),
             Command::ImportTeamConfig { path } => self.import_team_config(&path),
             Command::PreviewImport { path } => self.preview_import(&path),
+            Command::SetStatusOverride { id, status } => {
+                // Checklist F4-4: the override lives in the engine and wins
+                // over detection until cleared; exiting or deleting the
+                // session drops it.
+                if self.session_view_mut(&id).is_none() {
+                    return vec![EngineEvent::Error("Unknown session.".into())];
+                }
+                if let Some(status) = status {
+                    self.status_override.insert(id, status);
+                } else {
+                    self.status_override.remove(&id);
+                }
+                self.sync_statuses();
+                Vec::new()
+            }
             Command::Launch {
                 agent,
                 project,
@@ -1668,6 +1693,7 @@ impl Engine for LiveEngine {
                     .and_then(|row| row.profile_id)
                     .map(|profile_id| format!("pr{profile_id}"))
                     .unwrap_or_default();
+                self.status_override.remove(&id);
                 self.sessions.retain(|s| s.view.id != id);
                 self.terminals.remove(&id);
                 self.launch(&agent, &project, &profile, &label)
@@ -1682,6 +1708,7 @@ impl Engine for LiveEngine {
                 }
                 match self.store.delete_session(row) {
                     Ok(()) => {
+                        self.status_override.remove(&id);
                         self.sessions.retain(|session| session.view.id != id);
                         self.history.retain(|(row_id, _, _)| *row_id != row);
                         self.terminals.remove(&id);
@@ -4052,6 +4079,105 @@ executable = \"{}\"
             "a newer schema is refused: {message}"
         );
         let _ = export_path;
+    }
+
+    #[test]
+    fn a_manual_status_override_wins_until_cleared_or_exited() {
+        // Checklist F4-4: the override set in the details modal wins over
+        // detection until the user clears it; a real exit is reality and
+        // clears it; deleting or restarting the session drops it.
+        let mut engine = engine_at(&temp_dir("status-override"));
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "shell".into(),
+            project,
+            profile: String::new(),
+            label: "override probe".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &events[0] else {
+            panic!("expected a session, got {events:?}");
+        };
+        let id = id.clone();
+        assert!(pump_until(&mut engine, |engine| engine
+            .snapshot()
+            .sessions
+            .iter()
+            .any(|session| session.id == id && session.status.is_active())));
+        // The override wins over detection, including the idle timer that
+        // would otherwise map the quiet shell to Idle.
+        engine.dispatch(Command::SetStatusOverride {
+            id: id.clone(),
+            status: Some(SessionStatus::Waiting),
+        });
+        assert_eq!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .unwrap()
+                .status,
+            SessionStatus::Waiting,
+            "the override did not apply"
+        );
+        engine.tick();
+        engine.tick();
+        assert_eq!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .unwrap()
+                .status,
+            SessionStatus::Waiting,
+            "detection overrode the manual state"
+        );
+        // Clearing hands control back to detection.
+        engine.dispatch(Command::SetStatusOverride {
+            id: id.clone(),
+            status: None,
+        });
+        assert!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .unwrap()
+                .status
+                .is_active(),
+            "clearing did not restore detection"
+        );
+        // Set again, then let the session exit for real: the exit clears it.
+        engine.dispatch(Command::SetStatusOverride {
+            id: id.clone(),
+            status: Some(SessionStatus::Waiting),
+        });
+        engine.dispatch(Command::StopSession { id: id.clone() });
+        assert!(pump_until(&mut engine, |engine| engine
+            .snapshot()
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+            .is_some_and(|session| !session.status.is_active())));
+        assert_ne!(
+            engine
+                .snapshot()
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .unwrap()
+                .status,
+            SessionStatus::Waiting,
+            "a real exit must not stay masked by the override"
+        );
+        // An unknown session is refused by name.
+        let events = engine.dispatch(Command::SetStatusOverride {
+            id: "s999".into(),
+            status: Some(SessionStatus::Waiting),
+        });
+        assert!(matches!(events[0], EngineEvent::Error(_)));
     }
 
     #[test]

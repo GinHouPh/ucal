@@ -251,6 +251,15 @@ impl Engine for MockEngine {
             Command::PreviewImport { .. } => vec![EngineEvent::Error(
                 "Team config import needs the live engine and its registry file.".into(),
             )],
+            Command::SetStatusOverride { id, status } => {
+                match self.sessions.iter_mut().find(|session| session.id == id) {
+                    Some(session) => {
+                        session.status = status.unwrap_or(SessionStatus::Running);
+                        Vec::new()
+                    }
+                    None => vec![EngineEvent::Error("Unknown session.".into())],
+                }
+            }
             Command::ReloadRegistry => vec![EngineEvent::Toast(
                 "The mock registry is always current.".into(),
             )],
