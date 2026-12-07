@@ -1304,8 +1304,7 @@ impl LiveEngine {
                         .worktree
                         .as_ref()
                         .map(|worktree| worktree.path.clone()),
-                    profile: profile_id
-                        .and_then(|profile_id| self.profile_name_of(profile_id)),
+                    profile: profile_id.and_then(|profile_id| self.profile_name_of(profile_id)),
                 },
                 core_id,
                 stored_id: stored,
