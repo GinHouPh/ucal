@@ -3,6 +3,8 @@ name: Rust MVP
 on:
   push:
   pull_request:
+  # Manual dispatch for re-running after runner outages.
+  workflow_dispatch:
 
 permissions:
   contents: read
