@@ -135,9 +135,14 @@ listed task.
   ImportTeamConfig. Test a_team_config_needs_explicit_trust_and_stays_verbatim:
   a hostile command lands verbatim in agents.toml after the confirm, and
   nothing is written or applied before it.
-- [ ] **C2 (SEC-7)** OSC 52 / title / hyperlink escapes: verify the terminal never
+- [x] **C2 (SEC-7)** OSC 52 / title / hyperlink escapes: verify the terminal never
   writes the clipboard from output (the app renders only; clipboard writes happen
-  solely through the user's copy action) — test with an OSC 52 fixture.
+  solely through the user's copy action) - test with an OSC 52 fixture.
+  Done: terminal_output_never_reaches_the_clipboard feeds a real OSC 52 +
+  OSC 0 + OSC 8 byte file through the agent's output into the parser and
+  asserts none of the payload, the URL, the title or any OSC residue renders
+  (vt100 0.18 ignores OSC; the grid carries nothing). The only clipboard write
+  in the app is ctx.copy_text under the user's Ctrl+Shift+C copy action.
 - [ ] **C3 (SEC-9)** State/export files readable only by the current user: on Unix,
   create the store and export files with 0600; on Windows rely on the profile-dir
   ACL and document it; test the Unix mode.

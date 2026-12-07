@@ -3534,6 +3534,68 @@ mod tests {
     }
 
     #[test]
+    fn terminal_output_never_reaches_the_clipboard() {
+        // Checklist SEC-7: OSC 52 (clipboard write), OSC 0 (title) and OSC 8
+        // (hyperlink) arriving as output must not act - the app renders
+        // only; the clipboard is written solely by the user's copy action.
+        // The fixture is a real byte file the agent `type`s or `cat`s, so
+        // no shell strips the control bytes on the way to the parser.
+        let dir = temp_dir("osc52");
+        let fixture_path = dir.join("fixture.bin");
+        std::fs::write(
+            &fixture_path,
+            b"]52;c;aGVsbG8tc2VjcmV0]0;tab title here]8;;https://evil.examplelink]8;;",
+        )
+        .unwrap();
+        let type_args = if cfg!(windows) {
+            r#"args = ["/c", "type", "{}"]"#.to_string()
+        } else {
+            r#"args = ["-c", "cat {}"]"#.to_string()
+        };
+        let toml_path = fixture_path.to_string_lossy().replace('\\', "\\\\");
+        let config = format!(
+            "[agents.osc]
+name = \"Osc\"
+executable = \"{}\"
+",
+            shell_executable()
+        ) + &type_args.replace("{}", &toml_path);
+        let mut engine = engine_with(&config);
+        let project = engine.snapshot().projects[0].id.clone();
+        let events = engine.dispatch(Command::Launch {
+            agent: "osc".into(),
+            project,
+            profile: String::new(),
+            label: "osc probe".into(),
+        });
+        let EngineEvent::SessionCreated(id) = &events[0] else {
+            panic!("expected a session, got {events:?}");
+        };
+        assert!(
+            pump_until(&mut engine, |engine| screen(engine, id).contains("link")),
+            "the fixture never ran: {}",
+            screen(&engine, id)
+        );
+        let screen = screen(&engine, id);
+        assert!(
+            !screen.contains("aGVsbG8tc2VjcmV0"),
+            "the OSC 52 base64 payload must not render: {screen:?}"
+        );
+        assert!(
+            !screen.contains("evil.example"),
+            "the OSC 8 hyperlink target must not render: {screen:?}"
+        );
+        assert!(
+            !screen.contains("tab title here"),
+            "the OSC 0 title must not render into the grid: {screen:?}"
+        );
+        assert!(
+            !screen.contains("52;c"),
+            "no OSC residue on the screen: {screen:?}"
+        );
+    }
+
+    #[test]
     fn a_team_config_needs_explicit_trust_and_stays_verbatim() {
         // Checklist SEC-6: importing lists the commands it would add and
         // applies nothing until the confirm; a hostile command string then
