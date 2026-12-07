@@ -926,6 +926,62 @@ args = []
     }
 
     #[test]
+    fn the_session_details_name_the_profile() {
+        // Checklist F9-2: the session record keeps its profile and the
+        // details modal shows it.
+        let dir = std::env::temp_dir().join(format!(
+            "ucal-profile-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = live_app_at(&dir);
+        let project = app.projects()[0].id.clone();
+        // Without a profile (and none selected) the session stays honest.
+        app.dispatch(Command::Launch {
+            agent: "sh".into(),
+            project: project.clone(),
+            profile: String::new(),
+            label: "plain".into(),
+        });
+        app.tick();
+        let plain = app.snapshot.sessions[0].clone();
+        assert!(
+            plain.profile.is_none(),
+            "no profile, no invented name: {:?}",
+            plain.profile
+        );
+        // With a profile, the session records it by name.
+        app.dispatch(Command::AddProfile {
+            project: None,
+            name: "Relaunch profile".into(),
+            description: String::new(),
+            agent: "sh".into(),
+            worktree: false,
+            readonly: false,
+        });
+        let profile = app.snapshot.profiles[0].id.clone();
+        // The plain session is still running in the same folder: launch
+        // past the shared-folder confirm (F10-3).
+        app.dispatch(Command::LaunchAnyway {
+            agent: "sh".into(),
+            project,
+            profile,
+            label: "profiled".into(),
+        });
+        app.tick();
+        let session = app.snapshot.sessions[0].clone();
+        assert_eq!(
+            session.profile.as_deref(),
+            Some("Relaunch profile"),
+            "the session carries its profile"
+        );
+    }
+
+    #[test]
     fn a_missing_project_folder_is_marked_and_launch_refuses() {
         // Checklist F6-2: a moved or deleted folder is visible on the card,
         // launch refuses with a next step, and editing relocates the project.

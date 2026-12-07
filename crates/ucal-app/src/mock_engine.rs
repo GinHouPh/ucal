@@ -139,6 +139,7 @@ impl MockEngine {
                 started: "Just now".into(),
                 detail: "Session launch requested. The actual CLI process is not started in this browser prototype.".into(),
                 worktree: None,
+                    profile: None,
             },
         );
         self.refresh_terminal(&id);
@@ -279,6 +280,7 @@ impl Engine for MockEngine {
                         started: "Just now".into(),
                         detail: "Quick launch requested. The real CLI is not executed by this HTML prototype.".into(),
                         worktree: None,
+                    profile: None,
                     },
                 );
                 self.refresh_terminal(&id);
@@ -1029,6 +1031,7 @@ fn seed_sessions() -> Vec<Session> {
             started: "Today, 04:58".into(),
             detail: "Mission scheduler module created and registered. Task lifecycle events are connected to the execution coordinator. Currently adding retry handling for interrupted mission steps.".into(),
             worktree: None,
+                    profile: None,
         },
         Session {
             exit_code: None,
@@ -1046,6 +1049,7 @@ fn seed_sessions() -> Vec<Session> {
             started: "Today, 04:51".into(),
             detail: "Architecture review is paused pending confirmation of the session ownership boundary and plugin adapter contract.".into(),
             worktree: None,
+                    profile: None,
         },
         Session {
             exit_code: None,
@@ -1063,6 +1067,7 @@ fn seed_sessions() -> Vec<Session> {
             started: "Today, 05:02".into(),
             detail: "Test plan covers crash recovery, layout restoration and isolated PTY process lifecycle.".into(),
             worktree: None,
+                    profile: None,
         },
         Session {
             exit_code: None,
@@ -1080,6 +1085,7 @@ fn seed_sessions() -> Vec<Session> {
             started: "Today, 04:42".into(),
             detail: "Session store schema has been updated. Migration compatibility checks are in progress.".into(),
             worktree: None,
+                    profile: None,
         },
     ]
 }

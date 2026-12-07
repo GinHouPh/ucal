@@ -390,6 +390,10 @@ pub fn body(
                     false,
                 );
                 detail(ui, "Working branch", &found.branch, false);
+                // Checklist F9-2: the session carries its profile by name.
+                if let Some(profile) = &found.profile {
+                    detail(ui, "Profile", profile, false);
+                }
                 detail(ui, "Started", &found.started, false);
                 if let Some(code) = found.exit_code {
                     detail(ui, "Exit code", &code.to_string(), false);

@@ -184,6 +184,9 @@ impl LiveEngine {
                     PersistedSessionStatus::Exited => SessionStatus::Exited,
                     PersistedSessionStatus::Error => SessionStatus::Error,
                 };
+                let profile = row
+                    .profile_id
+                    .and_then(|profile_id| self.profile_name_of(profile_id));
                 let view = Session {
                     transcript_hit: false,
                     exit_code: None,
@@ -229,6 +232,8 @@ impl LiveEngine {
                         .as_ref()
                         .filter(|worktree| !worktree.removed)
                         .map(|worktree| worktree.path.clone()),
+
+                    profile,
                 };
                 (row.id, row.clone(), view)
             })
@@ -325,6 +330,16 @@ impl LiveEngine {
         for (project, missing) in self.projects.iter_mut().zip(gone) {
             project.folder_missing = missing;
         }
+    }
+
+    /// The profile name for a stored profile row id (checklist F9-2).
+    fn profile_name_of(&self, profile_id: i64) -> Option<String> {
+        self.store
+            .list_profiles()
+            .ok()?
+            .into_iter()
+            .find(|row| row.id == profile_id)
+            .map(|row| row.definition.name)
     }
 
     fn reload_agents(&mut self) {
@@ -781,6 +796,9 @@ impl LiveEngine {
                         .as_ref()
                         .filter(|worktree| !worktree.removed)
                         .map(|worktree| worktree.path.clone()),
+                    profile: row
+                        .profile_id
+                        .and_then(|profile_id| self.profile_name_of(profile_id)),
                 },
                 core_id,
                 stored_id: Some(row_id),
@@ -1286,6 +1304,8 @@ impl LiveEngine {
                         .worktree
                         .as_ref()
                         .map(|worktree| worktree.path.clone()),
+                    profile: profile_id
+                        .and_then(|profile_id| self.profile_name_of(profile_id)),
                 },
                 core_id,
                 stored_id: stored,

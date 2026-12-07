@@ -97,6 +97,7 @@ mod tests {
             started: String::new(),
             detail: String::new(),
             worktree: None,
+            profile: None,
         };
         assert_eq!(
             focused_readout(&session),
@@ -104,6 +105,7 @@ mod tests {
             "no worktree, no marker"
         );
         session.worktree = Some("C:/wt/session-1".into());
+        session.profile = Some("Default".into());
         assert_eq!(
             focused_readout(&session),
             "claude · ⎇ feature-x · worktree",

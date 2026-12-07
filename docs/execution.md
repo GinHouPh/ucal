@@ -114,8 +114,13 @@ listed task.
   status counts and the session count; the marker says isolation without
   printing the worktree path (the branch name already carries it). Test
   the_status_bar_names_the_focused_session.
-- [ ] **B15 (F9-2 data)** Session records its profile (column exists: `profile_id`);
+- [x] **B15 (F9-2 data)** Session records its profile (column exists: `profile_id`);
   show it in the session details modal.
+  Done: Session.profile (name) is resolved from the stored row's profile_id on
+  the launch, relaunch and restore paths; the details modal shows a Profile
+  row when there is one. Test the_session_details_name_the_profile (a session
+  without a profile stays None - the selected-profile fallback only applies
+  when one is selected).
 
 ## Phase C — Security
 

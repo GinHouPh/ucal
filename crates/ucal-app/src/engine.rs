@@ -128,6 +128,8 @@ pub struct Session {
     pub detail: String,
     /// Path of the UCAL-managed worktree, when the session runs in one.
     pub worktree: Option<String>,
+    /// The profile the session was launched with, by name (checklist F9-2).
+    pub profile: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -898,6 +900,7 @@ mod tests {
                 started: "Today".into(),
                 detail: String::new(),
                 worktree: None,
+                profile: None,
             }],
             ..Snapshot::default()
         };
