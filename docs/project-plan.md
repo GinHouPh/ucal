@@ -687,6 +687,31 @@ MIT, chosen 2026-12-06: the project is local-first tooling with no service
 component, and every dependency is MIT/Apache-compatible (enforced by
 `cargo deny` in CI). Recorded in `LICENSE` and the README.
 
+## 22b. Decision record (checklist E5)
+
+- **UI framework: egui/eframe 0.33.** Chosen for one Rust toolchain across the
+  three shipping platforms, immediate-mode repaint tied to engine ticks (no
+  retained widget tree to keep in sync with the terminal grid), and a small
+  dependency footprint (egui, eframe, winit, glutin/wgpu via eframe's default;
+  no HTML/CSS runtime, no Electron). Cost: custom chrome is hand-painted and
+  the visual language lives in `docs/design-schema-v2.md`.
+- **Remote/SSH sessions: out of scope.** UCAL launches local processes in a
+  local PTY. Running an agent on a remote machine is the agent's or SSH's
+  job (launch `ssh host claude` as the agent command); UCAL does not manage
+  remote PTYs, port forwarding or credentials.
+- **Platform order: Windows first, then macOS, then Linux.** The CI matrix
+  runs all three on every push; Windows is the development platform and the
+  one dogfooded daily, so ConPTY quirks (force-kill orphans, Unicode cwd)
+  were found and documented first.
+- **PRD assumptions held:** "never read terminal content" means the app never
+  parses agent output for anything but the declared waiting patterns and the
+  rendered grid; telemetry is ALWAYS OFF — the PRD's opt-in metrics (MET-3..5)
+  have no collector and no toggle, and that gap stays open until the PRD
+  defines one.
+- **Metrics without telemetry (MET-3/4/5):** usage numbers come from the
+  agents' own local records (aider's chat history, OpenCode's storage, session
+  transcripts) read locally; nothing leaves the machine.
+
 ## 23. What is deliberately not done
 
 - Sound and drag-to-split were the last two half-scoped items and both are

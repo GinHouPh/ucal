@@ -209,25 +209,44 @@ listed task.
 
 ## Phase E — Docs, decisions, recorded gaps
 
-- [ ] **E1 (ARC-10)** README security note: UCAL makes no network calls; list the
+- [x] **E1 (ARC-10)** README security note: UCAL makes no network calls; list the
   only outbound surface (none; notifications are local OS calls).
-- [ ] **E2 (F12-3)** Storage location + retention documented (store path, transcript
+  Done with A4's README additions: "UCAL makes no network calls of its own ...
+  no telemetry, no update check, no crash reporting"; notifications are local
+  OS calls (MessageBeep/afplay/paplay per sounds.rs).
+- [x] **E2 (F12-3)** Storage location + retention documented (store path, transcript
   export path, delete controls).
+  Done: README "On first live run" paragraph names the per-platform folder,
+  what lives there, the delete controls (Remove session; Export transcript on
+  request; deleting the folder resets UCAL) and that no other retention
+  exists.
 - [x] **E3 (F14-2)** Team config gains `schema_version = 1` on export; import
   validates it and rejects unknown versions.
   Done: TEAM_CONFIG_SCHEMA_VERSION = 1; render stamps it, parse_team_config
   refuses a missing version ("no schema_version") and a newer one ("newer than
   this build") before anything is applied. Test
   the_team_config_stamps_and_validates_its_schema_version.
-- [ ] **E4 (F7-2/UX-9)** Missing agents show install guidance (registry copy points
+- [x] **E4 (F7-2/UX-9)** Missing agents show install guidance (registry copy points
   at the vendor's install command); empty-workspace copy points to the registry.
-- [ ] **E5 (DEC-2/4/5/7, MET-3/4/5)** Decisions recorded: egui/eframe choice and
+  Done: the agent card under a "Not detected" badge says "Not found on PATH.
+  Install it with your vendor's command (typically `<command> ...`), then
+  reload the registry from the palette."; the empty agents page points at
+  registration or a hand edit + palette reload.
+- [x] **E5 (DEC-2/4/5/7, MET-3/4/5)** Decisions recorded: egui/eframe choice and
   footprint; remote/SSH out of scope; platform order; PRD assumptions; the metrics
-  that need opt-in telemetry (telemetry is ALWAYS OFF — the gap is stated).
-- [ ] **E6 (MET-6)** Document the config-only agent count evidence (defaults ship +
+  that need opt-in telemetry (telemetry is ALWAYS OFF - the gap is stated).
+  Done: plan section 22b records all five, including the always-off telemetry
+  gap.
+- [x] **E6 (MET-6)** Document the config-only agent count evidence (defaults ship +
   a dummy agent added by config only).
-- [ ] **E7 (TST-11)** Config reference and adapter guide pages (docs/config.md,
+  Done: docs/adapters.md cites the evidence: defaults ship via
+  default_agent_config(), and a_palette_reload_rereads_the_registry_file
+  proves a hand-edited entry appears without a restart.
+- [x] **E7 (TST-11)** Config reference and adapter guide pages (docs/config.md,
   docs/adapters.md).
+  Done: both pages written and linked from the README; the config reference
+  documents every agents.toml key including the new idle_after/env/
+  working_directory and schema_version.
 
 ## Phase F — Test infrastructure
 

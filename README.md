@@ -53,6 +53,8 @@ exist: there is no collector and terminal content is never captured.
   lines of scrollback (5000 with the Extended scrollback preference; wheel
   scrolls a tile when the CLI has not taken the mouse; a keystroke returns to
   live), keyboard/paste/copy and mouse-report translation.
+- **Agent registry reference**: `docs/config.md`; adapter-specific guidance:
+  `docs/adapters.md`.
 - **Agents**: registry in `agents.toml` with atomic validated writes, version
   checks, enable/disable, and renaming that moves referencing profiles with it.
   The registry is read at startup; after editing the file by hand, run
@@ -112,8 +114,15 @@ handles Unicode directories (PowerShell, bash) — UCAL places the launch
 correctly; the shell has to support it.
 
 On first live run UCAL writes `agents.toml` and a SQLite store under the
-platform data directory (`%LOCALAPPDATA%\ucal` on Windows). Linux needs the
-usual X11/Wayland/GL development packages; the CI workflow installs them.
+platform data directory (`%LOCALAPPDATA%\ucal` on Windows; `~/.local/state/ucal`
+on Linux, macOS per `XDG_STATE_HOME`/`HOME`). Everything lives in that one
+folder: the session store (commands, args, statuses, transcripts), the agent
+registry and the per-session worktrees. There is no other retention: rows stay
+until you remove them on the sessions page (**Remove session**, which also
+stops a running process), transcripts are only exported when you ask
+(**Export transcript** in the palette or the details modal), and deleting the
+folder resets UCAL completely. Linux needs the usual X11/Wayland/GL
+development packages; the CI workflow installs them.
 
 ## Development
 

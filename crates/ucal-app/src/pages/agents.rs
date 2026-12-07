@@ -39,7 +39,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
             if agents.is_empty() {
                 if crate::widgets::empty_action(
                     ui,
-                    "No agents are configured yet. Register a CLI to launch sessions.",
+                    "No agents are configured yet. Register a CLI here, or copy an entry into agents.toml (palette: reload the registry afterwards).",
                     "+ Register agent",
                 ) {
                     actions.push(Action::OpenModal(crate::app::Modal::AddAgent {

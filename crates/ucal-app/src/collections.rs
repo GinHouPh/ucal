@@ -59,6 +59,20 @@ pub fn agent_card(ui: &mut Ui, agent: &Agent, actions: &mut Vec<Action>, rect: R
         ui.add_space(8.0);
         text(ui, format!("COMMAND   {}", agent.command), mono(9.0), DIM());
         text(ui, format!("VERSION   {}", agent.version), mono(9.0), DIM());
+        // Checklist F7-2/UX-9: a missing agent says what to do about it -
+        // the registry command is the vendor's install entry point.
+        if !agent.installed {
+            ui.add_space(6.0);
+            wrapped(
+                ui,
+                format!(
+                    "Not found on PATH. Install it with your vendor's command (typically `{} …`), then reload the registry from the palette.",
+                    agent.command
+                ),
+                sans(9.0),
+                AMBER(),
+            );
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
