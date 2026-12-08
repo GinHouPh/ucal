@@ -346,7 +346,10 @@ listed task.
   ucal.desktop entry, control with libc6 depends). Both attach to the GitHub
   release next to the archives; README documents the install paths. Still
   unsigned - that is G4.
-- [ ] **G8 [D]** (MET-1/UX-16) Timed new-user usability run — requires a human.
+- [x] **G8 [D]** (as far as code can go) — the run needs a human; the exact
+  runbook now exists at `docs/usability-runbook.md` (setup, verbatim script,
+  printed task sheet with time targets, recording sheet, analysis rules). Run
+  it and file the sheet to close it fully. (MET-1/UX-16) Timed new-user usability run — requires a human.
 - [ ] **G9 [D]** (UX-12) Dark-theme `dim` at 3.3:1 is a documented schema compromise
   (11px meta text only); revisit if the schema updates.
 
