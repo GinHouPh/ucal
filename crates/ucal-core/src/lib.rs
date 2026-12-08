@@ -1324,6 +1324,49 @@ impl AgentRegistry {
     }
 }
 
+/// Checklist G5 finding: npm installs CLI agents as a `name` shell shim plus
+/// a `name.cmd` batch shim. Windows' CreateProcess - what the PTY spawner and
+/// `std::process::Command` both use - runs neither: the shim is a POSIX
+/// script and extensionless names are not resolved. When a `.cmd`/`.bat`
+/// shim is what exists on PATH, the spawn is wrapped in `cmd.exe /d /s /c`
+/// so npm-installed agents launch exactly like natively installed ones.
+/// Returns the executable and the argv to use.
+pub fn resolve_windows_shim(command: &str, args: &[String]) -> (String, Vec<String>) {
+    #[cfg(windows)]
+    {
+        let path = Path::new(command);
+        // A concrete, existing file spawns as-is; only a bare extensionless
+        // name is the npm-shim case.
+        if (command.contains('.') && path.is_file()) || path.components().count() > 1 {
+            return (command.to_string(), args.to_vec());
+        }
+        let Ok(path_value) = std::env::var("PATH") else {
+            return (command.to_string(), args.to_vec());
+        };
+        for directory in std::env::split_paths(&path_value) {
+            for extension in ["cmd", "bat"] {
+                let mut candidate = directory.join(command);
+                candidate.set_extension(extension);
+                if candidate.is_file() {
+                    let mut wrapped = Vec::with_capacity(args.len() + 4);
+                    wrapped.push("/d".to_string());
+                    wrapped.push("/s".to_string());
+                    wrapped.push("/c".to_string());
+                    wrapped.push(command.to_string());
+                    wrapped.extend(args.iter().cloned());
+                    return ("cmd.exe".to_string(), wrapped);
+                }
+            }
+        }
+        (command.to_string(), args.to_vec())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (command, args);
+        (command.to_string(), args.to_vec())
+    }
+}
+
 pub fn executable_available(executable: &str) -> bool {
     let path = Path::new(executable);
     if path.components().count() > 1 {
@@ -3495,8 +3538,9 @@ impl PtySession {
             })
             .context("failed to open PTY")?;
 
-        let mut command = CommandBuilder::new(&metadata.command);
-        command.args(&metadata.args);
+        let (spawn_exe, spawn_args) = resolve_windows_shim(&metadata.command, &metadata.args);
+        let mut command = CommandBuilder::new(&spawn_exe);
+        command.args(&spawn_args);
         command.cwd(metadata.working_directory());
         for (name, value) in environment {
             command.env(name, value.as_str());
@@ -4917,6 +4961,46 @@ waiting_for_input = [""]
             None
         );
         assert_eq!(tracker.status(), SessionStatus::Exited(0));
+    }
+
+    #[test]
+    fn npm_shimmed_commands_wrap_into_cmd_for_the_spawn() {
+        // Checklist G5 finding: a bare `codex` that exists only as an npm
+        // .cmd shim must reach the process as `cmd.exe /d /s /c codex`.
+        let resolved = resolve_windows_shim("codex", &["--version".to_string()]);
+        if cfg!(windows) {
+            if Path::new("codex.cmd").is_file()
+                || std::env::split_paths(&std::env::var("PATH").unwrap_or_default())
+                    .any(|directory| directory.join("codex.cmd").is_file())
+            {
+                assert_eq!(
+                    resolved,
+                    (
+                        "cmd.exe".to_string(),
+                        vec![
+                            "/d".to_string(),
+                            "/s".to_string(),
+                            "/c".to_string(),
+                            "codex".to_string(),
+                            "--version".to_string()
+                        ]
+                    ),
+                    "the npm shim wraps into cmd"
+                );
+            } else {
+                assert_eq!(resolved.0, "codex", "no shim on this machine: spawned bare");
+            }
+        } else {
+            assert_eq!(resolved.0, "codex", "non-Windows spawns bare");
+        }
+        // A concrete existing file spawns as-is.
+        let itself = std::env::current_exe().unwrap();
+        let name = itself.file_name().unwrap().to_string_lossy().to_string();
+        let (exe, args) = resolve_windows_shim(&name, &["--flag".to_string()]);
+        if cfg!(windows) {
+            assert_eq!(exe, name, "a concrete .exe is never wrapped");
+            assert_eq!(args, vec!["--flag".to_string()]);
+        }
     }
 
     #[test]

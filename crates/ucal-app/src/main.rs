@@ -24,6 +24,7 @@ mod terminal;
 mod terminal_input;
 mod theme;
 mod toasts;
+mod vendor_smoke;
 mod widgets;
 
 use crate::actions::Action;

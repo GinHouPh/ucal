@@ -120,6 +120,16 @@ impl LiveEngine {
 
     /// Same engine with an explicit registry file, so tests never write the
     /// developer's real `agents.toml`.
+    /// Drives the engine past its 33 ms tick throttle: external harnesses
+    /// (measurements, the vendor smoke) poll faster than a real frame loop.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "only the test harnesses call it")
+    )]
+    pub fn force_tick(&mut self) {
+        self.last_tick = Instant::now() - TICK_INTERVAL - std::time::Duration::from_millis(1);
+    }
+
     pub(crate) fn with_registry_path(
         store: SqliteStore,
         registry: AgentRegistry,
@@ -2191,8 +2201,10 @@ impl Engine for LiveEngine {
                     .version_check
                     .clone()
                     .unwrap_or_else(|| vec!["--version".into()]);
-                match std::process::Command::new(&definition.executable)
-                    .args(&argv)
+                let (check_exe, check_args) =
+                    ucal_core::resolve_windows_shim(&definition.executable, &argv);
+                match std::process::Command::new(&check_exe)
+                    .args(&check_args)
                     .stdout(std::process::Stdio::piped())
                     .stderr(std::process::Stdio::piped())
                     .spawn()

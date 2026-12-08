@@ -153,6 +153,42 @@ jobs:
           generate_release_notes: true
           files: dist/ucal-*
 
+  vendor-smoke:
+    name: vendor smoke (real CLIs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends             libgtk-3-dev             libxkbcommon-dev             libxcb-render0-dev             libxcb-shape0-dev             libxcb-xfixes0-dev             libwayland-dev             libgl1-mesa-dev             libdbus-1-dev             pkg-config
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ubuntu-latest
+      # Checklist G5: the scripted-fake suite is backed by the real vendor
+      # CLIs. npm installs all but aider; pip covers aider. Whatever lands
+      # gets exercised; a missing CLI is skipped and recorded, not an error.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the vendor CLIs
+        run: |
+          npm install -g @anthropic-ai/claude-code || true
+          npm install -g @openai/codex || true
+          npm install -g @google/gemini-cli || true
+          npm install -g opencode-ai || true
+          pip install --break-system-packages aider-chat || true
+          echo "installed:"; for c in claude codex gemini opencode aider; do
+            command -v $c >/dev/null && echo "  $c $($c --version 2>/dev/null | head -1)" || echo "  $c MISSING"
+          done
+      - name: Build
+        run: cargo build --release -p ucal-app
+      - name: Smoke the real binaries
+        run: |
+          cargo test --release -p ucal-app --bin ucal-app --             --ignored real_vendor --nocapture
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest
