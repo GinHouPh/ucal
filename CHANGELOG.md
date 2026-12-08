@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.5 - 2026-12-08
+
+Closing out every remaining checklist item that code could close:
+
+- Fixed: IME users could not type into the terminal at all. egui delivers
+  IME commits only as `Event::Ime(Commit)` - no `Text` companion - so the
+  input translator silently dropped every committed composition (Japanese,
+  Chinese, Korean and every other IME layout). Commits now encode to the
+  PTY like typed text, and uncommitted composition (preedit) correctly
+  stays local (G3).
+- New: clicking a desktop notification brings UCAL back to the foreground
+  (restores it if minimized). Toasts gained an "Open UCAL" button; the
+  notification body activates too (G1).
+- New: screen-reader support for the hand-painted controls. eframe already
+  ships accesskit for real egui widgets; every custom control now carries
+  its name into the accessibility tree - action buttons, icon buttons
+  (named, not glyph-only), layout segments, page tabs with their selected
+  state, the palette trigger and its rows, sidebar session/agent rows,
+  live tiles, and launch-dialog choices (G2).
+- Fixed: the dark theme's `dim` text color measured 3.58:1 contrast on the
+  near-black background - under the app's own 4.5:1 floor for small copy.
+  Lifted to #6b8688 (4.94:1), still dimmer than `muted` so the hierarchy
+  holds; the floor is now enforced for both palettes by a unit test that
+  cannot regress silently (G9).
+- Installers: the release job signs the MSI with signtool (SHA256,
+  timestamped) as soon as a signing certificate is configured via the
+  WINDOWS_SIGNING_PFX/PASSWORD repo secrets; until then it prints an
+  honest "ships unsigned" notice. Buying the certificate is the one
+  remaining human step (G4).
+- Docs: the timed new-user usability run has an exact runbook -
+  `docs/usability-runbook.md` - with setup, verbatim script, printed task
+  sheet with time targets, recording sheet and analysis rules (G8).
+
 ### Interface changes from dogfooding
 
 - The right-hand session inspector is gone: it duplicated the session

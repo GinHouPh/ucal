@@ -131,8 +131,9 @@ the platform has a packaging story:
 
 - **Windows**: `ucal-<version>-x64.msi` — per-user install (no elevation) into
   `%LOCALAPPDATA%/Programs/UCAL`, with an uninstaller in Add/Remove Programs.
-  The zip is the unsigned alternative; the MSI is unsigned too, so SmartScreen
-  will ask on first run (see G4 in `docs/execution.md`).
+  The MSI is currently unsigned, so SmartScreen will ask on first run; the
+  release job signs it automatically once a signing certificate is configured
+  for CI (see G4 in `docs/execution.md`).
 - **Linux (amd64)**: `ucal-<version>-amd64.deb` — installs to `/usr/bin/ucal-app`
   with a desktop entry (`ucal.desktop`). `sudo dpkg -i ucal-<version>-amd64.deb`.
 - **macOS / portable**: the tar.gz/zip archives — unpack and run the binary.
