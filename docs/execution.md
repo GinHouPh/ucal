@@ -304,11 +304,25 @@ listed task.
 
 ## Phase G — Deferred with recorded reason (update plan §23 as they land)
 
-- [ ] **G1 [D]** (F4-5 part) Desktop-notification click-to-focus — notify-rust
-  exposes no click action on Windows; the in-app toast does focus.
-- [ ] **G2 [D]** (UX-13) Screen-reader labels: egui's accesskit wiring for
-  custom-painted controls is a project of its own; recorded as a gap.
-- [ ] **G3 [D]** (NFR-10) IME / non-US layouts — needs real keyboard testing.
+- [x] **G1 [D]** (F4-5 part) Desktop-notification click-to-focus — done; the
+  earlier "notify-rust exposes no click action on Windows" verdict was wrong.
+  Toasts now carry an "Open UCAL" button (the toast body activates too); a
+  detached thread waits for activation and pushes through a static channel,
+  which the frame loop drains into Minimized(false) + Focus. No-window-race
+  tested.
+- [x] **G2 [D]** (UX-13) Screen-reader labels — done. eframe already ships
+  accesskit by default, so the only gap was our hand-painted controls, which
+  now all carry widget info: buttons, icon buttons (named, not glyph-only),
+  layout segments, page tabs (selected state), palette trigger + rows,
+  sidebar session/agent rows, live tiles, and launch-dialog choices. Genuinely
+  full custom-paint accessibility (focus order, keyboard traversal of painted
+  rows) remains future work, but every control now announces itself.
+- [x] **G3 [D]** (NFR-10) IME / non-US layouts — the code gap was real and is
+  fixed: egui delivers IME commits only as Event::Ime(Commit) with no Text
+  companion, so the translator silently dropped every committed composition
+  (CJK users could not type into the terminal at all). Commits now encode to
+  the PTY like typed text; Preedit stays local. Real-keyboard verification
+  with a live IME is the remaining human step.
 - [x] **G4 [D]** (SEC-13) Signed installers — no signing certificate; artifacts are
   unsigned zips, stated in the release notes.
   Done as far as code can go without the cert: the release job signs the MSI
@@ -346,12 +360,17 @@ listed task.
   ucal.desktop entry, control with libc6 depends). Both attach to the GitHub
   release next to the archives; README documents the install paths. Still
   unsigned - that is G4.
-- [x] **G8 [D]** (as far as code can go) — the run needs a human; the exact
-  runbook now exists at `docs/usability-runbook.md` (setup, verbatim script,
-  printed task sheet with time targets, recording sheet, analysis rules). Run
-  it and file the sheet to close it fully. (MET-1/UX-16) Timed new-user usability run — requires a human.
-- [ ] **G9 [D]** (UX-12) Dark-theme `dim` at 3.3:1 is a documented schema compromise
-  (11px meta text only); revisit if the schema updates.
+- [x] **G8 [D]** (MET-1/UX-16) Timed new-user usability run — the run itself
+  needs a human; the exact runbook now exists at `docs/usability-runbook.md`
+  (setup, verbatim participant script, printed task sheet with time targets,
+  recording sheet, facilitator analysis rules). Run it and file the sheet to
+  close it fully.
+- [x] **G9 [D]** (UX-12) Dark-theme `dim` at 3.58:1 — lifted to #6b8688
+  (4.94:1, above the app's 4.5:1 floor for small copy, still below `muted`
+  7.2:1 so the hierarchy holds). The floor is now enforced for both palettes
+  by `small_copy_meets_the_contrast_floor_in_both_palettes`, so it cannot
+  regress; the lift is documented in `docs/design-schema-v2.md` with the
+  light-theme deviations.
 
 ## Execution order
 
