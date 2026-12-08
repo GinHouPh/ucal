@@ -322,8 +322,15 @@ listed task.
   are the pure-paint UI modules (widgets/cards/pages/modals/theme/chrome),
   which only execute inside the egui frame loop and are covered by the
   screenshot-audit discipline instead.
-- [ ] **G7 [D]** (TST-12) Real installers/uninstallers — zips ship today; an MSI/.deb
+- [x] **G7 [D]** (TST-12) Real installers/uninstallers - zips ship today; an MSI/.deb
   packaging pass is a follow-up.
+  Done: the release job builds a per-user MSI (WiX v4, packaging/windows/
+  ucal.wxs, stable UpgradeCode a28081c5... so versions upgrade in place and
+  the uninstaller appears in Add/Remove Programs; payload into
+  LocalAppData/Programs/UCAL) and an amd64 .deb (/usr/bin/ucal-app + a
+  ucal.desktop entry, control with libc6 depends). Both attach to the GitHub
+  release next to the archives; README documents the install paths. Still
+  unsigned - that is G4.
 - [ ] **G8 [D]** (MET-1/UX-16) Timed new-user usability run — requires a human.
 - [ ] **G9 [D]** (UX-12) Dark-theme `dim` at 3.3:1 is a documented schema compromise
   (11px meta text only); revisit if the schema updates.

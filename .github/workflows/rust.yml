@@ -80,7 +80,8 @@ jobs:
         shell: bash
         run: |
           triple=$(rustc -vV | sed -n 's/host: //p')
-          name="ucal-${GITHUB_REF_NAME#v}-${triple}"
+          version="${GITHUB_REF_NAME#v}"
+          name="ucal-${version}-${triple}"
           mkdir -p "dist/${name}"
           # The executable only: the glob used to sweep in ucal-app.d, a rustc
           # dep-info file that means nothing to a user.
@@ -92,6 +93,56 @@ jobs:
           else
             tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           fi
+      # Checklist G7 (TST-12): real installers alongside the archives. The
+      # MSI is per-user (no elevation) with a stable UpgradeCode, so it
+      # upgrades in place and uninstalls from Add/Remove Programs; the .deb
+      # puts the binary in /usr/bin with a desktop entry.
+      - name: Build the Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix
+          # The tool install does not extend this step's PATH.
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append $env:GITHUB_PATH
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          wix build -arch x64 `
+            -define Version=$version `
+            -define ExePath="$env:GITHUB_WORKSPACE/target/release/ucal-app.exe" `
+            -define ReadmePath="$env:GITHUB_WORKSPACE/README.md" `
+            -out "dist/ucal-$version-x64.msi" `
+            packaging/windows/ucal.wxs
+      - name: Build the Linux .deb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p "deb/DEBIAN" "deb/usr/bin" "deb/usr/share/applications"
+          cp target/release/ucal-app "deb/usr/bin/ucal-app"
+          chmod 755 "deb/usr/bin/ucal-app"
+          cat > "deb/DEBIAN/control" <<CONTROL
+          Package: ucal
+          Version: ${version}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: UCAL contributors
+          Depends: libc6 (>= 2.31), libgcc-s1
+          Description: Universal CLI Agent Launcher
+           UCAL launches CLI agents (claude, codex, gemini, aider, opencode or
+           your own) each in its own PTY-backed terminal session, tracks their
+           status honestly from process liveness and output, and keeps every
+           secret in the OS keychain.
+          CONTROL
+          cat > "deb/usr/share/applications/ucal.desktop" <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=UCAL
+          Comment=Universal CLI Agent Launcher
+          Exec=ucal-app
+          Terminal=false
+          Categories=Development;
+          DESKTOP
+          dpkg-deb --build --root-owner-group deb "dist/ucal-${version}-amd64.deb"
       - name: Attach to the release
         uses: softprops/action-gh-release@v2
         with:

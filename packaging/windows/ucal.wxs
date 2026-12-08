@@ -1,0 +1,41 @@
+<!--
+  G7 (TST-12): the Windows MSI. Built by the release job with WiX v4:
+    wix build -arch x64 -define Version=<x.y.z> -define ExePath=<exe> ucal.wxs
+  Per-user scope, so the install needs no elevation; the same UpgradeCode
+  makes every later version upgrade in place and gives the uninstaller in
+  Add/Remove Programs for free.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="UCAL - Universal CLI Agent Launcher"
+      Manufacturer="UCAL contributors"
+      Version="$(var.Version)"
+      Scope="perUser"
+      UpgradeStrategy="upgrade"
+      UpgradeCode="a28081c5-667b-46d9-9ab4-15a1cd0735fd">
+    <SummaryInformation Description="UCAL - Universal CLI Agent Launcher" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Per-user scope installs without elevation, so the payload lands
+         in the user's LocalAppData/Programs, not Program Files. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolderUCAL" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="UCAL" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable">
+        <File Id="UcalExe" Name="ucal-app.exe" Source="$(var.ExePath)" />
+      </Component>
+      <Component Id="Readme">
+        <File Id="ReadmeFile" Name="README.md" Source="$(var.ReadmePath)" />
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

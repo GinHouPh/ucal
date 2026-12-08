@@ -124,6 +124,19 @@ stops a running process), transcripts are only exported when you ask
 folder resets UCAL completely. Linux needs the usual X11/Wayland/GL
 development packages; the CI workflow installs them.
 
+## Install
+
+Every release ships an archive for all three platforms, plus installers where
+the platform has a packaging story:
+
+- **Windows**: `ucal-<version>-x64.msi` — per-user install (no elevation) into
+  `%LOCALAPPDATA%/Programs/UCAL`, with an uninstaller in Add/Remove Programs.
+  The zip is the unsigned alternative; the MSI is unsigned too, so SmartScreen
+  will ask on first run (see G4 in `docs/execution.md`).
+- **Linux (amd64)**: `ucal-<version>-amd64.deb` — installs to `/usr/bin/ucal-app`
+  with a desktop entry (`ucal.desktop`). `sudo dpkg -i ucal-<version>-amd64.deb`.
+- **macOS / portable**: the tar.gz/zip archives — unpack and run the binary.
+
 ## Development
 
 ```console
