@@ -23,9 +23,48 @@ impl ToastSink for SystemToasts {
             .summary(summary)
             .body(body)
             .timeout(notify_rust::Timeout::Milliseconds(6_000))
+            // Checklist NFR-8/G1: clicking the toast (or its button) brings
+            // UCAL back to the foreground. The wait runs on its own thread
+            // so the engine is never blocked by the notification centre.
+            .action("open", "Open UCAL")
             .show();
-        // No daemon, no permission, no queue: the user still has the window.
-        drop(shown);
+        if let Ok(handle) = shown {
+            std::thread::spawn(move || {
+                handle.wait_for_action(|_action| request_focus());
+            });
+        }
+    }
+}
+
+/// Installed once by the app; toast activation pushes through it and the
+/// next frame focuses the window.
+static FOCUS_CHANNEL: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
+
+/// Checklist NFR-8/G1: the notification callback is a static closure with no
+/// app handle, so it can only push a focus request through this channel.
+pub fn request_focus() {
+    if let Some(sender) = FOCUS_CHANNEL.get() {
+        let _ = sender.send(());
+    }
+}
+
+/// Called once at startup; returns the receiver the frame loop drains.
+/// Each received token means "a toast was clicked - focus the window".
+pub fn install_focus_requester() -> std::sync::mpsc::Receiver<()> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = FOCUS_CHANNEL.set(sender);
+    receiver
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    #[test]
+    fn a_focus_request_without_an_installed_window_is_harmless() {
+        // Startup ordering must not matter: a toast from a previous run or
+        // a race before install_focus_requester cannot panic.
+        request_focus();
     }
 }
 

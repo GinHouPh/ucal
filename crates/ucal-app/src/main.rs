@@ -35,11 +35,17 @@ use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, Sense, Stroke, U
 
 struct UcalApp {
     state: AppState,
+    /// Receiver for toast activations (checklist NFR-8/G1): clicking a
+    /// desktop notification brings UCAL back to the foreground.
+    toast_focus: std::sync::mpsc::Receiver<()>,
 }
 
 impl UcalApp {
     fn new(state: AppState) -> Self {
-        Self { state }
+        Self {
+            state,
+            toast_focus: toasts::install_focus_requester(),
+        }
     }
 }
 
@@ -52,6 +58,13 @@ impl Default for UcalApp {
 impl eframe::App for UcalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let mut actions: Vec<Action> = Vec::new();
+
+        // A clicked desktop notification asks to be answered by the window
+        // itself: restore it if minimized, then take focus (NFR-8/G1).
+        while self.toast_focus.try_recv().is_ok() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
 
         // The palette follows the stored preference, so the toggle takes effect
         // on the next frame rather than after a restart.
