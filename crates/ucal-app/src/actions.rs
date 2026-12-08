@@ -401,6 +401,10 @@ impl AppState {
             }
             Action::ToggleSetting(key) => {
                 let value = !self.settings().get(&key);
+                // Diagnostic for an unreproduced theme flip seen under UI
+                // automation: every settings toggle announces itself on
+                // stderr, so a captured run shows exactly when and what.
+                eprintln!("[ucal] ToggleSetting {key} -> {value}");
                 self.dispatch(Command::SetSetting { key, value });
             }
             Action::ResetSettings => {
