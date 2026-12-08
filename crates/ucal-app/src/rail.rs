@@ -234,7 +234,9 @@ fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session
         eframe::egui::WidgetInfo::labeled(
             eframe::egui::WidgetType::Button,
             true,
-            format!("{} session", session.title),
+            // The title already ends in "session"; appending it again
+            // produced accessible names like "Sleeper session session".
+            session.title.clone(),
         )
     });
     let on_grid = app
