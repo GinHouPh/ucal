@@ -216,6 +216,14 @@ pub fn live_tile(
             Sense::click_and_drag()
         },
     );
+    // Checklist G2: the tile carries its session title for screen readers.
+    click.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(
+            eframe::egui::WidgetType::Button,
+            true,
+            session.title.clone(),
+        )
+    });
     if click.clicked() {
         actions.push(Action::Maximize(session.id.clone()));
     }

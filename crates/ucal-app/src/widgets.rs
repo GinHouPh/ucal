@@ -102,6 +102,11 @@ pub fn button(ui: &mut Ui, label: &str, kind: BtnKind) -> Response {
         );
     }
     centered_galley(ui, rect.center(), galley, text_color);
+    // Checklist G2: the button is hand-painted, so the accessibility tree
+    // only knows it through this widget info.
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, label.to_owned())
+    });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -176,6 +181,11 @@ pub fn button_fill(ui: &mut Ui, label: &str, kind: BtnKind, width: f32) -> Respo
         );
     }
     centered_galley(ui, rect.center(), galley, text_color);
+    // Checklist G2: the button is hand-painted, so the accessibility tree
+    // only knows it through this widget info.
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, label.to_owned())
+    });
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

@@ -189,6 +189,15 @@ fn palette(
                                     egui::Sense::click(),
                                 );
                                 let picked = *selected == index;
+                                // Checklist G2: palette rows speak their label.
+                                response.widget_info(|| {
+                                    eframe::egui::WidgetInfo::selected(
+                                        eframe::egui::WidgetType::SelectableLabel,
+                                        true,
+                                        picked,
+                                        entry.label.clone(),
+                                    )
+                                });
                                 let ink = if picked { TEXT() } else { MUTED() };
                                 if picked {
                                     ui.painter().rect_filled(rect, 0, PANEL2());

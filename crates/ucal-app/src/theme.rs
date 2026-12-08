@@ -136,7 +136,10 @@ pub const DARK: Palette = Palette {
     line: rgb(0x1a, 0x2e, 0x33),
     text: rgb(0xdf, 0xe8, 0xe0),
     muted: rgb(0x85, 0xa0, 0xa0),
-    dim: rgb(0x56, 0x6f, 0x72),
+    // Schema v2's dark dim (#566f72) measures 3.58:1 on the near-black
+    // background - under the app's own 4.5:1 floor for small copy. Lifted
+    // to #6b8688 (4.94:1), still clearly dimmer than `muted` (7.2:1).
+    dim: rgb(0x6b, 0x86, 0x88),
     green: rgb(0x6f, 0xe3, 0xb4),
     green_bg: rgb(0x19, 0x39, 0x2b),
     accent: rgb(0xf2, 0xb8, 0x4b),
@@ -904,5 +907,57 @@ mod tests {
         assert!(!light_mode());
         assert_eq!(palette().text, DARK.text);
         set_light(was);
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    /// WCAG relative luminance and contrast ratio.
+    fn luminance(color: Color32) -> f64 {
+        fn channel(value: u8) -> f64 {
+            let c = value as f64 / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    }
+
+    fn contrast(foreground: Color32, background: Color32) -> f64 {
+        let (hi, lo) = {
+            let (a, b) = (luminance(foreground), luminance(background));
+            if a >= b {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn small_copy_meets_the_contrast_floor_in_both_palettes() {
+        // Checklist UX-12/G9: dim text is 11px copy; 4.5:1 is the WCAG AA
+        // floor for it, and the schema's dark literal missed it (3.58:1).
+        for palette in [DARK, LIGHT] {
+            assert!(
+                contrast(palette.dim, palette.bg) >= 4.5,
+                "dim on bg must clear 4.5:1 (was {:.2})",
+                contrast(palette.dim, palette.bg)
+            );
+            assert!(
+                contrast(palette.muted, palette.bg) >= 4.5,
+                "muted on bg must clear 4.5:1"
+            );
+            // The hierarchy holds: muted is always the brighter of the two.
+            assert!(
+                contrast(palette.muted, palette.bg) > contrast(palette.dim, palette.bg),
+                "muted stays brighter than dim"
+            );
+        }
     }
 }

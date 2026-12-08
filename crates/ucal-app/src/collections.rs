@@ -426,6 +426,14 @@ pub fn choice_slot(
     subtitle: &str,
 ) -> eframe::egui::Response {
     let response = ui.interact(rect, ui.id().with(("choice", title)), Sense::click());
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::selected(
+            eframe::egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            title.to_owned(),
+        )
+    });
     let (bg, stroke) = if selected {
         (CHOICE_SEL_BG(), Stroke::new(1.0_f32, CHOICE_SEL_LINE()))
     } else {

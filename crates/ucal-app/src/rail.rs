@@ -229,6 +229,14 @@ fn chip_at(ui: &mut Ui, x: f32, y: f32, icon: &str, style: (Color32, Color32), s
 fn session_row(app: &mut AppState, ui: &mut Ui, session: &crate::engine::Session) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    // Checklist G2: name the row for the accessibility tree.
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(
+            eframe::egui::WidgetType::Button,
+            true,
+            format!("{} session", session.title),
+        )
+    });
     let on_grid = app
         .live_sessions()
         .iter()
@@ -292,6 +300,13 @@ fn agent_row(
 ) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(
+            eframe::egui::WidgetType::Button,
+            true,
+            format!("Agent {name}"),
+        )
+    });
     if response.hovered() {
         ui.painter().rect_filled(rect, cr(0), PANEL());
     }

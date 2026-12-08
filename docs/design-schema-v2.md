@@ -6,9 +6,13 @@ classes + the embedded JS behaviour). Companion to **Design Schema v1**
 the schema the Rust port currently ships.
 
 v2 is a new information architecture, not a reskin. **The Rust port now ships this
-schema** (the 0.6.0 interface); two light-theme values (`dim`, toggle track) were
-lifted past the schema's literal values to keep the app's own contrast floors, as
-documented in `theme.rs`. Everything below is transcribed from
+schema** (the 0.6.0 interface); three values were lifted past the schema's literals
+to keep the app's own contrast floors, as documented in `theme.rs`: the light-theme
+`dim` and toggle track, and (since 0.6.4) the dark-theme `dim` (#566f72 measured
+3.58:1 on the near-black background; lifted to #6b8688 = 4.94:1, still below
+`muted`'s 7.2:1 so the hierarchy holds). A unit test
+(`small_copy_meets_the_contrast_floor_in_both_palettes`) enforces the 4.5:1 floor
+for both palettes so this cannot regress. Everything below is transcribed from
 the prototype's **cascade-resolved** values. Status markers, where used:
 `NEW` = does not exist in v1, `CHANGED` = exists in v1 with different values/behaviour,
 `CARRIED` = unchanged from v1, `GAP` = required by the product but not defined here.

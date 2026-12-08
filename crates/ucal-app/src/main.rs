@@ -374,10 +374,17 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
                 for (page, glyph, label, hint) in tabs {
                     let active = app.page == page;
                     let tab_rect = tab_button(ui, glyph, label, hint.unwrap_or(""), active);
-                    if ui
-                        .interact(tab_rect, egui::Id::new(("ucal-tab", label)), Sense::click())
-                        .clicked()
-                    {
+                    let tab =
+                        ui.interact(tab_rect, egui::Id::new(("ucal-tab", label)), Sense::click());
+                    tab.widget_info(|| {
+                        eframe::egui::WidgetInfo::selected(
+                            eframe::egui::WidgetType::SelectableLabel,
+                            true,
+                            active,
+                            format!("{label} {}", hint.unwrap_or("")),
+                        )
+                    });
+                    if tab.clicked() {
                         actions.push(Action::Go(page));
                     }
                 }
@@ -389,34 +396,51 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         chrome::window_buttons(ui, &ctx);
         ui.add_space(4.0);
         // Sidebar collapse toggle.
-        if icon_button(
+        if icon_button_named(
             ui,
             if app.sidebar_collapsed {
                 "\u{00BB}"
             } else {
                 "\u{00AB}"
             },
+            if app.sidebar_collapsed {
+                "Expand the sidebar"
+            } else {
+                "Collapse the sidebar"
+            },
+            false,
         ) {
             actions.push(Action::ToggleSidebar);
         }
         // Theme toggle.
-        if icon_button(
+        if icon_button_named(
             ui,
             if theme::light_mode() {
                 "\u{263E}"
             } else {
                 "\u{263C}"
             },
+            if theme::light_mode() {
+                "Switch to the dark theme"
+            } else {
+                "Switch to the light theme"
+            },
+            false,
         ) {
             actions.push(Action::ToggleSetting("theme".into()));
         }
         // Notifications bell.
-        if icon_button(ui, "\u{266B}") {
+        if icon_button_named(ui, "\u{266B}", "Notification settings", false) {
             actions.push(Action::Notifications);
         }
         // Inspector toggle (i).
         // Broadcast: the bar lives on the Sessions grid.
-        if icon_button_active(ui, "\u{21C9}", app.page == Page::Live) {
+        if icon_button_named(
+            ui,
+            "\u{21C9}",
+            "Go to the live sessions grid",
+            app.page == Page::Live,
+        ) {
             actions.push(Action::Go(Page::Live));
         }
         // Layout switcher: 1 / 2 / W / 4.
@@ -429,6 +453,13 @@ fn top_bar(app: &mut AppState, ui: &mut Ui, actions: &mut Vec<Action>) {
         for (mode, label) in seg {
             let on = app.layout_mode == mode;
             let (_, response) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
+            response.widget_info(|| {
+                eframe::egui::WidgetInfo::labeled(
+                    eframe::egui::WidgetType::Button,
+                    true,
+                    format!("Layout: {}", mode.label()),
+                )
+            });
             let rect = response.rect;
             if on {
                 ui.painter().rect_filled(rect, cr(3), PANEL2());
@@ -519,12 +550,13 @@ fn tab_button(
 }
 
 /// `.ib`: bare icon button with hover fill.
-fn icon_button(ui: &mut Ui, glyph: &str) -> bool {
-    icon_button_active(ui, glyph, false)
-}
-
-fn icon_button_active(ui: &mut Ui, glyph: &str, on: bool) -> bool {
+/// Checklist G2: hand-painted controls carry their name into the
+/// accessibility tree; a bare glyph is meaningless to a screen reader.
+fn icon_button_named(ui: &mut Ui, glyph: &str, name: &str, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::click());
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, name.to_owned())
+    });
     if on || response.hovered() {
         ui.painter().rect_filled(rect, cr(3), PANEL2());
     }
@@ -556,6 +588,13 @@ fn palette_trigger(ui: &mut Ui) -> bool {
         label.size().y.max(key.size().y) + 12.0,
     );
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        eframe::egui::WidgetInfo::labeled(
+            eframe::egui::WidgetType::Button,
+            true,
+            "Launch or switch (Ctrl+K)",
+        )
+    });
     ui.painter().rect(
         rect,
         cr(3),
