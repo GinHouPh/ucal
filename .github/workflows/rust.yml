@@ -115,6 +115,24 @@ jobs:
             -pdbtype none `
             -out "dist/ucal-$version-x64.msi" `
             packaging/windows/ucal.wxs
+          # Checklist G4/SEC-13: the installers are unsigned until a
+          # certificate exists. When the WINDOWS_SIGNING_PFX (base64 .pfx)
+          # and WINDOWS_SIGNING_PASSWORD secrets are set on the repo, this
+          # signs the MSI in place; otherwise it is skipped and the release
+          # stays honest about being unsigned.
+          $pfx = $env:WINDOWS_SIGNING_PFX
+          if ($pfx) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP 'ucal-signing.pfx'
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($pfx))
+            $msi = "dist/ucal-$version-x64.msi"
+            $args = @('sign', '/fd', 'SHA256', '/f', $pfxPath)
+            if ($env:WINDOWS_SIGNING_PASSWORD) { $args += @('/p', $env:WINDOWS_SIGNING_PASSWORD) }
+            $args += @('/tr', 'http://timestamp.digicert.com', '/td', 'SHA256', $msi)
+            & signtool @args
+            Remove-Item $pfxPath
+          } else {
+            Write-Output 'No signing certificate configured; the MSI ships unsigned (G4/SEC-13).'
+          }
       - name: Build the Linux .deb
         if: runner.os == 'Linux'
         shell: bash
