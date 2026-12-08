@@ -15,6 +15,16 @@
   edge to edge (previously only a maximized tile could go fullscreen), with
   Esc or the tile button leaving it.
 
+## 0.6.3 - 2026-12-07
+
+- Real installers (G7): the release now ships a per-user Windows MSI (WiX v4;
+  upgrades in place, uninstaller in Add/Remove Programs, payload in
+  `%LOCALAPPDATA%/Programs/UCAL`) and an amd64 `.deb` (`/usr/bin/ucal-app`
+  plus a desktop entry), next to the archives. Both unsigned - SmartScreen
+  may ask on first Windows run.
+- CI: a coverage job writes the per-file llvm-cov summary to every push's
+  job summary (G6); core sits at ~92% lines.
+
 ## 0.6.2 - 2026-12-07
 
 - Manual status override (F4-4): the session details modal gains MARK AS
