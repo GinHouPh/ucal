@@ -31,6 +31,10 @@ struct LiveSession {
     core_id: u64,
     stored_id: Option<i64>,
     launched_at: Instant,
+    /// Set when the user stops the session themselves: the killed child's
+    /// non-zero exit code is then a deliberate stop, not a failure, so the
+    /// status stays Exited instead of Error (the code is still recorded).
+    user_stopped: bool,
 }
 
 pub struct LiveEngine {
@@ -845,6 +849,7 @@ impl LiveEngine {
                 core_id,
                 stored_id: Some(row_id),
                 launched_at: Instant::now(),
+                user_stopped: false,
             },
         );
         self.history.retain(|(id, _, _)| *id != row_id);
@@ -1046,7 +1051,12 @@ impl LiveEngine {
             // Capture the exit code on the transition out of an active
             // state, whatever the mapped status: a non-zero code maps to
             // Error (checklist F4-2) while the code itself is still recorded.
-            if matches!(status, CoreStatus::Exited(_)) && session.view.status.is_active() {
+            // A user stop already moved the view to Exited before the tick
+            // observed the kill, so the code capture also runs for those.
+            if matches!(status, CoreStatus::Exited(_))
+                && (session.view.status.is_active()
+                    || (session.user_stopped && session.view.exit_code.is_none()))
+            {
                 let code = match status {
                     CoreStatus::Exited(code) => Some(code),
                     _ => None,
@@ -1058,6 +1068,11 @@ impl LiveEngine {
                         .update_status(stored, PersistedSessionStatus::Exited)
                         .ok();
                 }
+            }
+            // A user-stopped session's killed child exits non-zero; that is
+            // the stop working, not a failure. The exit code stays recorded.
+            if session.user_stopped && matches!(mapped, SessionStatus::Error) {
+                mapped = SessionStatus::Exited;
             }
             session.view.status = mapped;
             session.view.elapsed = elapsed_text(session.launched_at);
@@ -1358,6 +1373,7 @@ impl LiveEngine {
                 core_id,
                 stored_id: stored,
                 launched_at: Instant::now(),
+                user_stopped: false,
             },
         );
         self.sync_terminals();
@@ -1650,6 +1666,9 @@ impl Engine for LiveEngine {
                 }
                 if let Some(session) = self.session_view_mut(&id) {
                     session.view.status = SessionStatus::Exited;
+                    // The kill's non-zero exit is our own doing: the tick
+                    // must not reclassify a deliberate stop as an error.
+                    session.user_stopped = true;
                     if let Some(stored) = session.stored_id {
                         self.store
                             .update_status(stored, PersistedSessionStatus::Exited)
@@ -4366,6 +4385,65 @@ agent = \"sneaky\"
         );
         // And it is a live session, not another stored row.
         assert_eq!(relaunched.status, SessionStatus::Running);
+    }
+
+    #[test]
+    fn a_user_stop_stays_exited_even_though_the_kill_exits_non_zero() {
+        // Checklist UX: stopping a session yourself is a deliberate action,
+        // not a crash - the killed child exits non-zero (Windows reports 1),
+        // and the row must read Exited, not Error. The code is still filed.
+        let toml = if cfg!(windows) {
+            concat!(
+                "[agents.sleeper]
+",
+                "name = \"Sleeper\"
+",
+                "executable = \"cmd.exe\"
+",
+                "args = [\"/c\", \"ping -n 600 127.0.0.1 >nul\"]
+"
+            )
+        } else {
+            concat!(
+                "[agents.sleeper]
+",
+                "name = \"Sleeper\"
+",
+                "executable = \"sh\"
+",
+                "args = [\"-c\", \"sleep 600\"]
+"
+            )
+        };
+        let mut engine = engine_with(toml);
+        let project = engine.snapshot().projects[0].id.clone();
+        engine.dispatch(Command::Launch {
+            agent: "sleeper".into(),
+            project,
+            profile: String::new(),
+            label: String::new(),
+        });
+        let id = engine.snapshot().sessions[0].id.clone();
+        engine.tick();
+        engine.dispatch(Command::StopSession { id: id.clone() });
+        engine.force_tick();
+        engine.tick();
+        let snapshot = engine.snapshot();
+        let session = snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+            .expect("the stopped session stays in the list");
+        assert_eq!(
+            session.status,
+            SessionStatus::Exited,
+            "a deliberate stop must not read as an error"
+        );
+        assert_eq!(
+            session.exit_code,
+            Some(1),
+            "the real exit code is still filed"
+        );
     }
 
     #[test]
