@@ -326,6 +326,22 @@ pub fn translate(
                 actions.bytes.extend_from_slice(text.as_bytes());
                 prefix_next_text = false;
             }
+            // Checklist NFR-10/G3: IME composition arrives only as
+            // Event::Ime(Commit) - egui-winit emits no Text companion - so a
+            // dropped event is silent data loss for CJK and other IME users.
+            // A commit is final text: encode it like typed text. Preedit is
+            // deliberately ignored: the composition is local until committed.
+            egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                if suppress_text {
+                    suppress_text = false;
+                }
+                if prefix_next_text {
+                    actions.bytes.push(0x1b);
+                    prefix_next_text = false;
+                }
+                actions.bytes.extend_from_slice(text.as_bytes());
+            }
+            egui::Event::Ime(_) => {}
             egui::Event::Paste(text) => {
                 suppress_text = false;
                 prefix_next_text = false;
@@ -752,6 +768,38 @@ mod tests {
             vec![vec![0x1b, b'[', b'M', 0x20, 0x26, 0x22]],
             "the X10 report offsets by 32: {:?}",
             x10.reports
+        );
+    }
+
+    #[test]
+    fn ime_commits_reach_the_terminal_as_utf8() {
+        // Checklist NFR-10/G3: IME composition commits are the only channel
+        // egui delivers composed text through; they must encode to the PTY
+        // like typed text.
+        let commit = [egui::Event::Ime(egui::ImeEvent::Commit(
+            "こんにちは".into(),
+        ))];
+        assert_eq!(
+            translate(&commit, TerminalModes::default(), Modifiers::NONE).bytes,
+            "こんにちは".as_bytes()
+        );
+        // A commit after a control key is not swallowed by the key's
+        // text suppression.
+        let after_key = [
+            key_event(Key::ArrowRight, Modifiers::NONE),
+            egui::Event::Ime(egui::ImeEvent::Commit("日本語".into())),
+        ];
+        assert_eq!(
+            translate(&after_key, TerminalModes::default(), Modifiers::NONE).bytes,
+            [b"\x1b[C".as_slice(), "日本語".as_bytes()].concat()
+        );
+        // Preedit is composition-in-progress: nothing is sent.
+        let preedit = [egui::Event::Ime(egui::ImeEvent::Preedit("こん".into()))];
+        assert!(
+            translate(&preedit, TerminalModes::default(), Modifiers::NONE)
+                .bytes
+                .is_empty(),
+            "uncommitted composition leaked to the PTY"
         );
     }
 
