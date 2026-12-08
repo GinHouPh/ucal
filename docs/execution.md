@@ -309,8 +309,15 @@ listed task.
 - [ ] **G2 [D]** (UX-13) Screen-reader labels: egui's accesskit wiring for
   custom-painted controls is a project of its own; recorded as a gap.
 - [ ] **G3 [D]** (NFR-10) IME / non-US layouts — needs real keyboard testing.
-- [ ] **G4 [D]** (SEC-13) Signed installers — no signing certificate; artifacts are
+- [x] **G4 [D]** (SEC-13) Signed installers — no signing certificate; artifacts are
   unsigned zips, stated in the release notes.
+  Done as far as code can go without the cert: the release job signs the MSI
+  with signtool (SHA256 + DigiCert timestamp) when the repo secrets
+  WINDOWS_SIGNING_PFX (base64 .pfx) and WINDOWS_SIGNING_PASSWORD exist, and
+  prints an honest "ships unsigned" notice when they do not. Buying the
+  certificate is the remaining human step; after that the next tag ships
+  signed installers with no further code. README and release notes state the
+  unsigned status.
 - [x] **G5 [D]** (RSK-3 full) CI cannot install the real vendor CLIs; the Windows job
   runs the scripted-fake e2e suite instead (documented).
   Done: the scripted-fake suite is now backed by a vendor-smoke CI job that
