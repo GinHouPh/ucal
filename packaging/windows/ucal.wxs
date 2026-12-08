@@ -14,13 +14,26 @@
       UpgradeCode="a28081c5-667b-46d9-9ab4-15a1cd0735fd">
 
     <!-- Later versions upgrade in place; older ones are refused. -->
-    <MajorUpgrade DowngradeErrorMessage="A newer version of UCAL is already installed." />
+    <!-- AllowSameVersionUpgrades: re-running the same version's MSI performs
+         a proper upgrade instead of Windows Installer maintenance mode,
+         which fails 1603 when the original .msi source is no longer on
+         disk (the "installer ran and vanished, second try fails" trap). -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of UCAL is already installed." />
     <SummaryInformation Description="UCAL - Universal CLI Agent Launcher" />
 
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Per-user scope installs without elevation, so the payload lands
          in the user's LocalAppData/Programs, not Program Files. -->
+    <!-- The Start Menu shortcut is the only launcher the install creates:
+       without it a successful install left nothing the user could find
+       (the installer is silent for per-user scope), which read as "the
+       installer ran and vanished". -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuDir" Name="UCAL" />
+    </StandardDirectory>
+
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolderUCAL" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="UCAL" />
@@ -29,6 +42,8 @@
 
     <Feature Id="Main" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="MenuShortcuts" />
+      <ComponentGroupRef Id="ArpEntry" />
     </Feature>
 
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
@@ -37,6 +52,57 @@
       </Component>
       <Component Id="Readme">
         <File Id="ReadmeFile" Name="README.md" Source="$(var.ReadmePath)" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- In the dual-context per-user mode Scope="perUser" authors
+         (ALLUSERS=2 + MSIINSTALLPERUSER=1) Windows Installer registers the
+         product in the MSI database but leaves the Add/Remove Programs key
+         empty, so the app never appeared in Settings/Apps. These values
+         fill that key explicitly; uninstall removes it with the product. -->
+    <ComponentGroup Id="ArpEntry">
+      <Component Id="ArpValues">
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+                       Name="DisplayName"
+                       Type="string" Value="UCAL - Universal CLI Agent Launcher"
+                       KeyPath="yes" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+                       Name="DisplayVersion"
+                       Type="string" Value="$(var.Version)" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+                       Name="Publisher"
+                       Type="string" Value="UCAL contributors" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+                       Name="UninstallString"
+                       Type="string" Value="MsiExec.exe /X[ProductCode]" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+                       Name="NoModify"
+                       Type="integer" Value="1" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
+                       Name="NoRepair"
+                       Type="integer" Value="1" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="MenuShortcuts" Directory="AppMenuDir">
+      <Component Id="StartMenuShortcut">
+        <Shortcut Id="UcalStartMenuShortcut"
+                  Name="UCAL"
+                  Description="Universal CLI Agent Launcher"
+                  Target="[INSTALLFOLDER]ucal-app.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveAppMenuDir" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\UCAL contributors\UCAL"
+                       Name="startMenuShortcut"
+                       Type="integer" Value="1"
+                       KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Package>

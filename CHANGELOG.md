@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.7 - 2026-12-09
+
+Reported from the first real install attempt: "the installer ran and
+vanished but nothing happened." Diagnosis on real hardware found three
+installer defects, all fixed and verified by installing on the machine:
+
+- Fixed: the MSI created **no Start Menu shortcut**, so a successful
+  install left nothing to launch - the app was on disk and registered
+  but undiscoverable. The Start Menu now gets a UCAL shortcut
+  (Start Menu > UCAL), removed again on uninstall.
+- Fixed: the MSI never created a working **Add/Remove Programs entry**
+  (the key was written empty, a side effect of the dual-context
+  per-user authoring), so the app could not be uninstalled from
+  Settings > Apps. The entry is now written explicitly: name, version,
+  publisher and uninstall string.
+- Fixed: re-running the same version's MSI failed with error 1603
+  (Windows Installer maintenance mode demanding the original .msi).
+  Same-version installs now perform a proper upgrade instead.
+
+The installer remains per-user and silent; after it finishes, UCAL is
+in the Start Menu and in Settings > Installed apps.
+
 ## 0.6.6 - 2026-12-08
 
 Two fixes found by driving the shipped app through Windows UI Automation

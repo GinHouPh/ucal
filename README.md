@@ -130,7 +130,9 @@ Every release ships an archive for all three platforms, plus installers where
 the platform has a packaging story:
 
 - **Windows**: `ucal-<version>-x64.msi` — per-user install (no elevation) into
-  `%LOCALAPPDATA%/Programs/UCAL`, with an uninstaller in Add/Remove Programs.
+  `%LOCALAPPDATA%/Programs/UCAL`, with a Start Menu shortcut and an entry in
+  Settings > Installed apps (Add/Remove Programs). The installer is silent;
+  when it finishes, launch UCAL from the Start Menu.
   The MSI is currently unsigned, so SmartScreen will ask on first run; the
   release job signs it automatically once a signing certificate is configured
   for CI (see G4 in `docs/execution.md`).

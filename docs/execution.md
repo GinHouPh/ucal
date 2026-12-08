@@ -374,6 +374,13 @@ names, installers, contrast enforcement).
   ucal.desktop entry, control with libc6 depends). Both attach to the GitHub
   release next to the archives; README documents the install paths. Still
   unsigned - that is G4.
+  CORRECTION (0.6.7, found by the first real install): the original MSI's
+  "uninstaller in Add/Remove Programs" claim was false on real hardware -
+  the ARP key was written empty by the dual-context per-user authoring and
+  no Start Menu shortcut existed, so installs were undiscoverable and
+  unrecoverable from Settings. Fixed and verified on the machine: Start
+  Menu shortcut, complete ARP entry, and same-version reinstalls no longer
+  fail 1603.
 - [x] **G8 [D]** (MET-1/UX-16) Timed new-user usability run — the run itself
   needs a human; the exact runbook now exists at `docs/usability-runbook.md`
   (setup, verbatim participant script, printed task sheet with time targets,
