@@ -112,6 +112,7 @@ jobs:
             -define Version=$version `
             -define ExePath="$env:GITHUB_WORKSPACE/target/release/ucal-app.exe" `
             -define ReadmePath="$env:GITHUB_WORKSPACE/README.md" `
+            -pdbtype none `
             -out "dist/ucal-$version-x64.msi" `
             packaging/windows/ucal.wxs
       - name: Build the Linux .deb
