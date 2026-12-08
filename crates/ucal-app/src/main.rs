@@ -684,3 +684,21 @@ fn main() -> eframe::Result<()> {
         }),
     )
 }
+
+#[cfg(test)]
+mod release_tests {
+    /// The crates' version must match the newest CHANGELOG entry: releases are
+    /// tagged and packaged from the repo, so a lag here ships an app whose own
+    /// About/footer shows the previous release (v0.6.5 shipped as 0.6.4).
+    #[test]
+    fn the_crate_version_matches_the_newest_changelog_entry() {
+        let changelog = include_str!("../../../CHANGELOG.md");
+        let version = env!("CARGO_PKG_VERSION");
+        let expected = format!("## {} - ", version);
+        assert!(
+            changelog.contains(&expected),
+            "CHANGELOG's newest entry is not {}: bump the crate version and the CHANGELOG together before tagging",
+            version
+        );
+    }
+}
