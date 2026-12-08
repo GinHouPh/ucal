@@ -15,6 +15,20 @@
   edge to edge (previously only a maximized tile could go fullscreen), with
   Esc or the tile button leaving it.
 
+## 0.6.4 - 2026-12-08
+
+- Fixed: npm-installed CLI agents (codex, gemini, opencode - anything arriving
+  as a `name.cmd` batch shim rather than a `name.exe`) could not launch on
+  Windows at all: the PTY spawner and the version check both use
+  `CreateProcess`, which runs neither the npm shell shim nor a bare
+  extensionless name. Such agents now spawn through
+  `cmd.exe /d /s /c <command> …` automatically (`resolve_windows_shim`);
+  natively installed executables are untouched. Found by the new
+  vendor-smoke suite (G5), which CI runs against the real CLIs on every
+  push - per installed agent it verifies the version check fills the card,
+  the launch reaches Running through the real PTY, and a stop retires the
+  process.
+
 ## 0.6.3 - 2026-12-07
 
 - Real installers (G7): the release now ships a per-user Windows MSI (WiX v4;

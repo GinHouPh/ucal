@@ -311,8 +311,16 @@ listed task.
 - [ ] **G3 [D]** (NFR-10) IME / non-US layouts — needs real keyboard testing.
 - [ ] **G4 [D]** (SEC-13) Signed installers — no signing certificate; artifacts are
   unsigned zips, stated in the release notes.
-- [ ] **G5 [D]** (RSK-3 full) CI cannot install the real vendor CLIs; the Windows job
+- [x] **G5 [D]** (RSK-3 full) CI cannot install the real vendor CLIs; the Windows job
   runs the scripted-fake e2e suite instead (documented).
+  Done: the scripted-fake suite is now backed by a vendor-smoke CI job that
+  npm-installs claude, codex, gemini and opencode (aider via pip is attempted;
+  when the install fails the agent is skipped and recorded) and runs an
+  ignored release test over the real binaries: version check, PTY launch,
+  signs of life, clean stop. First finding was a real bug (npm shims cannot
+  spawn on Windows - fixed by resolve_windows_shim); CI now exercises
+  claude 2.1.337, codex-cli 0.174.0, gemini 0.72.1 and opencode 1.19.6 per
+  push.
 - [x] **G6 [D]** (TST-8) Coverage tooling not added yet (tarpaulin/llvm-cov in CI is
   a follow-up).
   Done: a `coverage` CI job (ubuntu, cargo-llvm-cov) writes the per-file
