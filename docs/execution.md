@@ -324,6 +324,13 @@ names, installers, contrast enforcement).
   sidebar session/agent rows, live tiles, and launch-dialog choices. Genuinely
   full custom-paint accessibility (focus order, keyboard traversal of painted
   rows) remains future work, but every control now announces itself.
+  Verified on 2026-12-08 against the real Windows UI Automation bridge: a
+  UIA dump of the running app's window shows the added names on buttons and
+  tabs - "Switch to the light theme", "Notification settings", "Go to the
+  live sessions grid", "Layout: Focus", "Launch or switch (Ctrl+K)",
+  "Sessions g s", "Agent Codex CLI" and the rest - 78 named elements in the
+  tree on a fresh profile. The dump script lives at
+  docs/usability/uia_dump.ps1 so the check is repeatable.
 - [x] **G3 [D]** (NFR-10) IME / non-US layouts — the code gap was real and is
   fixed: egui delivers IME commits only as Event::Ime(Commit) with no Text
   companion, so the translator silently dropped every committed composition
