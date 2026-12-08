@@ -11,8 +11,10 @@
       Manufacturer="UCAL contributors"
       Version="$(var.Version)"
       Scope="perUser"
-      UpgradeStrategy="upgrade"
       UpgradeCode="a28081c5-667b-46d9-9ab4-15a1cd0735fd">
+
+    <!-- Later versions upgrade in place; older ones are refused. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of UCAL is already installed." />
     <SummaryInformation Description="UCAL - Universal CLI Agent Launcher" />
 
     <MediaTemplate EmbedCab="yes" />
