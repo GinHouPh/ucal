@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.6 - 2026-12-08
+
+Two fixes found by driving the shipped app through Windows UI Automation
+(accessibility verification doubled as a dogfooding pass):
+
+- Fixed: stopping a session yourself showed the row as **error**, because the
+  killed child exits non-zero and the tick's status mapping treated that as a
+  failure. A deliberate stop now stays **Exited** while the real exit code is
+  still recorded on the row; genuine crashes keep showing error.
+- Fixed: the app's own version string lagged the release - v0.6.5 shipped with
+  the sidebar footer and Settings page reading 0.6.4, because the crates'
+  `Cargo.toml` was never bumped when a tag was cut. The version now ships with
+  the release, and a guard test requires the newest CHANGELOG entry to match
+  `CARGO_PKG_VERSION` so a tag can never outrun the crate version again.
+- Verified with real UI automation: every hand-painted control carries its
+  name into the Windows UI Automation tree (78 named elements on a fresh
+  profile) and buttons are activatable through `InvokePattern` - the
+  accessibility work of 0.6.5 confirmed working against the real bridge.
+
 ## 0.6.5 - 2026-12-08
 
 Closing out every remaining checklist item that code could close:
