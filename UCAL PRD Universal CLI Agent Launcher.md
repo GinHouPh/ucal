@@ -493,6 +493,12 @@ mock data and the prototype's copy so the design can still be reviewed in isolat
 | Idle status (F4) | Implemented: a live process that produces no output for five seconds shows Idle (the core's own threshold); new output returns it to Running. Never inferred from waiting patterns |
 | Exit code (F4) | Implemented: when a session exits, its real exit code is captured from the PTY, shown in the session details, and filed with the stored row |
 | Extended scrollback | Implemented: a Settings toggle (persisted in SQLite) makes new sessions keep 5000 lines of scrollback instead of 1000; running sessions keep the buffer they were born with |
+| IME input (F2) | Implemented: egui delivers IME commits only as `Event::Ime(Commit)` with no `Text` companion; commits now encode to the PTY like typed text (preedit stays local). Before 0.6.5 committed IME text was silently dropped |
+| npm-installed agents (F2) | Implemented: agents that arrive as a `name.cmd` batch shim (npm installs) spawn through `cmd.exe /d /s /c` automatically; native executables spawn bare. Verified in CI against the real CLIs (vendor smoke) |
+| Toast click-to-focus (F4) | Implemented: clicking a desktop notification (or its "Open UCAL" button) restores and focuses the window |
+| Screen-reader names | Implemented: every hand-painted control (buttons, tabs, palette rows, sidebar rows, live tiles, launch choices) carries its label into the accesskit tree that eframe already emits for real widgets |
+| Installers | Implemented: per-user Windows MSI (WiX, stable UpgradeCode, in-place upgrades) and amd64 .deb attached to every release next to the archives; unsigned until a signing certificate is configured, at which point CI signs automatically |
+| Contrast enforcement | Implemented: a unit test holds `dim` and `muted` to the 4.5:1 floor on both palettes' backgrounds; the light `dim` and dark `dim` are lifted past the schema's literals for exactly this reason |
 
 Known deviations from this document, kept deliberately: terminal tiles keep the
 dark palette in the light theme. F15 (plugin API) remains out of scope until the declarative

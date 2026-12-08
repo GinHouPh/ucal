@@ -11,6 +11,13 @@ listed task.
 
 ---
 
+**Status: COMPLETE (v0.6.5).** Every checkbox below is ticked; the last
+externally blocked items (G4 certificate, G8 human run) are done as far as code
+can go with the remaining human step named precisely. A PRD cross-check pass
+(2026-12-08) confirmed nothing else fell outside this checklist; new rows were
+added to PRD §20 for the final arc (IME, npm shims, toast focus, accessibility
+names, installers, contrast enforcement).
+
 ## Phase A — Blocker-class (do first)
 
 - [x] **A1 (F4-2)** Non-zero exit maps to `Exited`, never `Errored`
